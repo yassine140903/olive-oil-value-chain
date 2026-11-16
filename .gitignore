@@ -1,0 +1,30 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Data layers (raw landing zone, DuckDB file, exported marts)
+data/raw/
+data/marts/
+*.duckdb
+*.duckdb.wal
+
+# Power BI binary (no useful diff; use Git LFS only if it must be tracked)
+*.pbix
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# dbt
+target/
+dbt_packages/
+logs/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

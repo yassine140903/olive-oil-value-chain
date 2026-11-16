@@ -1,0 +1,443 @@
+# DECISIONS.md
+
+Decisions log. Every entry is a paragraph of the 5-page doc, so record the reasoning, not just the outcome.
+Format: context, options, decision, reasoning, consequences. Newest at the bottom.
+
+---
+
+## D1 — M1 Comtrade pull scope (decided 2026-11-14)
+
+**Context.** The headline finding is unit value = `primaryValue` / `netWgt`. M1 is a gate: is weight populated
+well enough to compute it? The brief assumed monthly grain and unlimited unauthenticated calls.
+
+**Evidence gathered before deciding (read-only probes, nothing landed):**
+- No-token preview endpoint returned HTTP 429 after about 3 calls. The brief's "unlimited calls" claim does not hold.
+  A free subscription key is required and works (authenticated call returned HTTP 200).
+- Tunisia, HS 1509, 2023, exports to World, yearly: `primaryValue` = 1,207,609,004.78 USD, `netWgt` = 0.0, `qty` = 0.0.
+  The row carries `isAggregate = true`, `isReported = false`, so it is a Comtrade-computed World total. Weight may
+  still exist on the individual partner rows. This is one row, so it is a signal, not a conclusion.
+- Tunisia, monthly, Jan 2022 and Jan 2023: 0 rows. Only two months were tested, so "no monthly data" is unproven.
+
+**Options.**
+- A. World-level only. Cheap, but says nothing about bilateral weight coverage (needed for the mirror-trade gap and
+  Tunisia's destination concentration).
+- B. Bilateral for all reporters. Answers everything. Cost is lower than first estimated: one call returns up to
+  100k records with a key, so a single year of bilateral for about 20 reporters is roughly 20 calls.
+- C. World-level for all reporters, bilateral for Tunisia, Italy and Spain only. Rejected: it assumed that if
+  these three are fine the rest are fine, which is unsupported because weight reporting is a per-country practice.
+
+**Decision.**
+- **Frequency: yearly for all reporters.** A mixed yearly/monthly fact table would change the grain, which the brief's
+  stop condition reserves for a joint decision. Monthly availability gets a separate check after the yearly profile.
+- **World-level (partner = World)** rows for all reporters, 2012–2025.
+- **Bilateral rows for all reporters in 2023.**
+- All responses land untouched in the raw layer (layout decided in a later entry).
+
+**Consequences / open items.**
+- Monthly grain in the brief (§9, `dim_date` at month grain, 12-month rolling average) is now provisional. It depends
+  on the monthly availability check. If monthly is unavailable for key reporters, the rolling-average measure and
+  the grain of `fact_trade_flow` need re-deciding.
+- World rows are sums of the bilateral rows. Loading both into one fact table would double-count. Settle at M2.
+- If Tunisia's weight is confirmed missing at partner level too, the candidate fallback is importers' reported
+  weight (mirror data) or IOC volumes at a coarser grain. That is a data-model decision to take after the profile.
+- Reporter list, HS vintage, raw layout, empty-response policy and the null-rate definition are still open.
+
+**Findings after D1 (probes, not landed):**
+- One authenticated call (yearly, 2023, World partner, HS 1509+1510, both flows, no reporter filter) returned 7,935
+  rows covering 167 reporters. The API accepts a reporter-free query and comma-separated lists.
+- "World" queries do NOT return one row per reporter-flow-commodity. Spain returned 227 rows for the same year,
+  flow and HS code (an earlier note here said "about 14"; that was an artifact of printing only the top 25 rows),
+  varying by `customsCode` (C00, C06, C07, C20), `partner2Code` and `motCode`. Turkey and Portugal
+  also repeat, some rows with identical values. A clean total needs filters (`partner2Code=0`, `motCode=0`, a
+  chosen `customsCode`) or deduplication downstream. The meaning of each `customsCode` value is not yet verified.
+  Raw must keep every dimension; the filtering rule is an open decision (staging vs Power Query).
+- In that sample Spain, Italy, Greece, Portugal and Turkey have weights populated; Tunisia is the standout with
+  `netWgt` = 0.
+
+---
+
+## D2 — Reporter scope (decided 2026-11-14)
+
+**Context.** D1 fixed the time and level of the pull but left open which reporters. A first proposal selected the
+bilateral set by a rule (reporters covering 95% of world export or import value, plus Tunisia, Italy and Spain).
+
+**Options.**
+- A. Hand-picked list of about 20 reporters. Rejected: relies on my guess of which countries matter.
+- B. All reporters at World level, hand-picked list for bilateral. Rejected: same guess, narrower.
+- C. All reporters at World level, bilateral for a 95%-value group. Rejected after a second opinion (Opus
+  subagent) and a rough web check (Haiku subagent):
+  - It contradicted D1, which already said bilateral for all reporters in 2023.
+  - Selecting reporters before the M1 gate biases the gate: weight reporting is a per-country practice.
+  - Value ranking favours high-price hubs and drops the small bulk-origin exporters the finding is about
+    (Morocco was about $49M in 2023, under 0.5% of world exports).
+  - The Tunisia fallback (importers' reported weight) needs every country that buys from Tunisia.
+  - Cost is not a constraint: a World-level call returns all 167 reporters in one go (about 47 rows each), so
+    bilateral for all of them is a handful of calls, not hundreds.
+- D. (chosen) No reporter filter.
+
+**Decision.**
+- **World level:** every reporter, 2012–2025 (as D1).
+- **Bilateral 2023:** every reporter, chunked by flow and HS code so no single call approaches the 100k-record cap.
+- **Fail loudly:** log the row count of every call; a response at or near the cap is treated as a failure and the
+  call is split. Zero-row responses are handled by a separate decision (empty-response policy).
+- Size-based selection (top-N, `is_bulk_origin`) moves to the dashboard layer (Power Query / DAX), never into extraction.
+
+**Open items.**
+- `breakdownMode=classic` may return only the clean total rows (C00, motCode 0, partner2Code 0), which would solve
+  the duplicate-row problem at the source. Untested (`[Guessing]`). To be tested in the extractor step. Raw keeps a
+  full pull for audit regardless.
+- The user approved D2 on the understanding that problems found later are handled then.
+
+---
+
+## D3 — Commodity granularity and HS vintage (decided 2026-11-14)
+
+**Context.** HS (Harmonized System) is the worldwide product code. HS4 = broad heading (1509 olive oil, 1510 other
+olive oils); HS6 = detail (HS2022: 150920 extra virgin, 150930 virgin, 150940, 150990 other, 151010, 151090;
+before 2022: 150910 virgin, 150990 other, 151000). The 2022 revision changed the HS6 codes, not the HS4 ones.
+
+**Evidence (read-only probes, nothing landed):**
+- Tunisia 2023 exports, World: HS4 1509 = 1,207.6M USD with netWgt 0 (isAggregate=true). The HS6 lines
+  (150920, 150930, 150940, 150990, all customsCode C00, motCode 0, partner2Code 0) sum to 430.1M USD and 56.1M kg.
+  The other 777.5M USD (about two thirds) exists in no returned variant at HS6.
+- Italy 2023 and Spain 2023: HS4 equals the HS6 sum to the dollar, weights present at both levels.
+- Tunisia 2019: HS4 (466.5M USD, 163.4M kg) equals the HS6 sum (150910 + 150990, vintage H5). So the problem is
+  specific to Tunisia 2023, not to Tunisia in general.
+- `isReported` is False on every row seen, so it does not flag the gap.
+
+**Options.** A: HS4 only (would show Tunisia 2023 as weight 0 and hide the HS6 weights). B: HS6 only (would present
+430M of 1,208M as the full picture, with plausible unit values and no warning). C: both.
+
+**Decision: C. Pull HS4 and HS6, each as reported (keep `classificationCode` per row, no conversion to one vintage).**
+- HS4 is a reconciliation check, not a second source of facts: per reporter-year, HS4 value vs sum of HS6 value. Where
+  they agree HS4 adds nothing; where they differ (Tunisia 2023) it exposes missing value.
+- HS4 and HS6 rows stay in separate raw files. Which one feeds the fact table is decided at M2 (stop condition:
+  grain). Summing both would double-count.
+- As-reported vintage keeps raw faithful; a mapping table for the 2022 HS6 change belongs in staging. `[Likely]`
+  better than trusting Comtrade's own conversion to keep weights intact; untested.
+
+**Consequences / open items.**
+- The M1 gate is per reporter-year. Tunisia 2023 (the year the story needs) cannot be computed from Tunisia's own
+  reports. Fallback candidates: importers' reported weight (mirror data) or IOC volumes. Decide after the profile.
+- New data-quality check to keep: HS4 vs HS6-sum reconciliation per reporter-year.
+- Why Tunisia 2023 is missing two thirds at HS6 is unknown (`[Guessing]`: reported at HS4 only).
+
+**Estimate of Tunisia's missing 2023 weight (Haiku subagent, rough; not a decision, not for the model):**
+- Mirror data (importers' reports of HS 1509 imports from Tunisia, 2023, C00/0/0, 77 reporters, all unique):
+  954.66M USD (CIF), 156.63M kg, implied 6.10 USD/kg; 73 of 77 reporters have weight, covering 99.1% of mirror
+  value. The mirror covers only about 79% of Tunisia's own reported value (954.66M of 1,207.6M).
+  Scaling Tunisia's 1,207.6M USD at 6.10 USD/kg implies about 198,000 t of total export weight.
+- Public sources (search snippets only, no pages fetched): ONH crop-year 2022/23 about 194,600 t, 2023/24 about
+  195,400 t. Crop year is not calendar year. Calendar-2023 estimate about 190,000 to 200,000 t, about 6.2 USD/kg.
+- The two roughly agree. Plausible range for total Tunisia 2023 HS 1509 export weight: 185,000 to 205,000 t
+  (about plus or minus 10%). Tunisia's own HS6 lines cover 56,100 t of it, so about 130,000 to 150,000 t is
+  missing from Tunisia's own report. (The subagent's report said "195 to 200 kt missing"; that is the total, not
+  the missing part.)
+- Caveats: mirror values are CIF (a few percent above FOB), timing differences at year ends, the scaling assumes
+  the unreported part has the same price mix as the mirror (`[Guessing]`), the ONH figures are a secondary citation.
+- Consequence: a usable fallback exists for Tunisia 2023 weight (mirror unit value), but any unit value built on it
+  must be labelled an estimate on the dashboard. Whether to use it, and where (staging vs Power Query vs DAX), is a
+  layer-boundary decision for after the profile.
+
+---
+
+## D4 — Raw-layer format and layout (decided 2026-11-15)
+
+**Context.** Raw is the one layer that cannot be rebuilt: it is the record of what Comtrade said on the day we
+asked. Constraints from earlier decisions: HS4 and HS6 in separate files (D3); calls chunked by flow and HS code and
+split by reporter when near the 100k-record cap (D2); countries restate figures, so re-pulls must never overwrite.
+
+**Options.** A) API response as received (JSON, gzip) plus metadata. B) Parquet at extraction (the brief's §12
+wording). C) both. Second opinion from an Opus subagent agreed with A and found several flaws in the first layout.
+
+**Decision: A. This deliberately overrides the brief's "raw = date-partitioned Parquet".** Reasons: raw stays
+literally untouched; a schema change cannot break the landing step; Comtrade columns that are often all null
+(`qty`, `altQty`) are exactly what breaks type guessing at landing. Staging converts to Parquet.
+
+**Layout.**
+```
+data/raw/comtrade/run=<UTC timestamp, e.g. 20261115T103000Z>/
+  _manifest.jsonl     one line per call: request (sorted params, no key), HTTP status, API row count,
+                      at-cap flag, hash of the sorted `data` array, file path. Failed calls get a line, no file.
+  _SUCCESS            written last; staging reads only runs that have it
+  mode=classic|full/level=world|bilateral/hs=hs4|hs6/flow=X|M/period=YYYY/chunk=NN/response.json.gz   (mode added by D6)
+```
+- One file per API call. Written under a temp name and renamed when complete. Error bodies never become
+  `response.json.gz` files. Never overwritten; zero-row responses are saved (policy decided separately).
+- `run=<timestamp>` replaces `ingest_date` plus a suffix: Windows-safe (no colons), unique per run.
+- Hash covers only the sorted `data` array. The response wrapper carries `elapsedTime`, which changes on every call,
+  and gzip headers carry a timestamp, so hashing bytes would flag every re-pull as a revision. Write gzip with
+  mtime 0.
+- `chunk=NN` is a batch of reporters; the reporter list lives in the manifest, not the path.
+
+**Consequences / rules for staging (to be tested in the extractor step).**
+- Read only runs that contain `_SUCCESS`. Runs are rarely complete snapshots (daily call cap, HTTP 429), so the
+  "latest version" is computed per request key from the manifest, not per run.
+- DuckDB's JSON reader has a default maximum object size (believed 16 MB) and one response is one object. Raise the
+  limit or parse in Python; test on the largest bilateral file before building on it.
+- Revision diffing is not built before submission (low payoff for pulls a few days apart); the hash is stored now so it
+  can be added if time allows (M6, droppable).
+- The call budget (500/day) means the full pull spans more than one day or must be batched carefully. World level is
+  about 56 calls (14 years x 2 HS levels x 2 flows); the bilateral chunk count depends on row sizes not yet measured.
+
+---
+
+## D5 — Empty and bad responses (decided 2026-11-15)
+
+**Context.** The brief's stop-condition example: what to do when a reporter returns nothing for a year (skip,
+null-fill, fail loudly). Tested against the live API (about 30 calls, spaced 5 s apart) and reviewed by an Opus
+subagent.
+
+**Evidence (all `[Certain]` from returned data unless marked):**
+- Bad reporterCode or flowCode (also inside a list) returns HTTP 400 with an error body.
+- Invalid cmdCode (e.g. 123456) or period (1900) returns HTTP 200, count 0, error '' (looks like "no data").
+- Invalid values inside a multi-value list for period or cmdCode are silently dropped
+  (`period=2023,1900` returned 2023 only; `cmdCode=1509,150999` returned 1509 only).
+- An unknown parameter name (`foo=1`) is silently ignored and returns the unfiltered result.
+- Truncation is silent: `maxRecords=10` returned count 10 with no flag. `[Likely]` the 100k cap behaves the same.
+- Valid but unreported combinations also return HTTP 200, count 0 (Mongolia 2023 exports, Tunisia 2025 exports).
+  Tunisia monthly returned 0 rows in Jan 2019, Jan 2022 and Jan 2023.
+- The same all-reporters call repeated 3 times over about 2.5 minutes returned identical data (weak evidence, n=3).
+- Reporters with HS 1509 exports to World (C00/0/0): 119 in 2023, 116 in 2024, 98 in 2025.
+- A public reporter reference list exists (256 entries, isGroup flag, no key). It is the universe of possible
+  reporters, not the list of who is expected to report.
+- `cmdCode` 9999 and 999999 are real Comtrade codes (they return rows), so they are bad typo tests.
+- Bilateral pulls also contain partner=World rows (3,917 of 17,313 in one test).
+
+**Options for a zero-row response.** A skip (loses evidence), B land it and record it, C null-fill (invents data,
+breaks raw immutability, rejected), D fail loudly (too noisy: small reporters legitimately return nothing).
+
+**Decision.**
+1. **Pre-flight allowlist before any call:** known parameter names only; flow X or M; periods 2012 to 2025; HS codes
+   from a fixed list per vintage; reporter codes from the reference list; `breakdownMode` in {classic, full} (added by D6; flow codes under review in D7). Anything else aborts the run before any
+   call. This is the only defence against silently dropped list values and ignored parameter names.
+2. **Explicit `maxRecords` on every call.** A response with count equal to it is an at-cap failure and the call is
+   split by reporter chunk (D2).
+3. **A call is OK only if** HTTP 200, the body parses, `error` is empty and a `data` array exists. Explicit request
+   timeout. Otherwise three attempts with backoff, then a manifest line with no file.
+4. **Land every zero-row response** (D4 layout) with `rows=0` in the manifest. "No data" is its own category in the
+   profile, never zero trade. Empties are not retried (saves the 500 calls/day budget; a top-up run catches them).
+5. **Canary and coverage.** Each run makes one known-good call (Italy 2023, HS 1509, exports) that must return rows;
+   any all-reporters World call for a year up to 2023 must return rows. Coverage (reporters present per year,
+   expected from neighbouring years, universe from the reference list) is a column in the profile, not a pass/fail rule.
+6. **Row-vs-request check** (every returned row matches the filters sent) is kept as a cheap extra, but it does not
+   catch typos, since the API drops bad values before filtering. It is not presented as a typo catcher.
+7. **Amends D4:** staging trusts every file whose manifest line says `ok` with a matching hash. `_SUCCESS` only
+   means the run finished its planned calls. Staging drops partner=World rows from bilateral pulls.
+
+**Consequences / open items.**
+- Tunisia has no 2025 yearly data in Comtrade and 2025 has fewer reporters (98 vs 119 in 2023). The 2025 collapse
+  cannot be shown for Tunisia from Comtrade alone; the dashboard needs a caveat or an IOC-based fallback (later decision).
+- The allowlist is maintained by hand; a new legitimate HS code means editing it.
+- `breakdownMode=classic` (D2 open item) returned 1 row instead of 227 for Spain and 3,155 instead of 17,313
+  bilateral import rows, equal to the C00/0/0 subset. Whether to use it by default is the next decision (D6).
+
+---
+
+## D6 — Classic breakdown by default, full breakdown as an audit (decided 2026-11-15)
+
+**Context.** By default Comtrade returns many rows per reporter-flow-commodity, varying by `customsCode`,
+`motCode` (transport mode) and `partner2Code`. `breakdownMode=classic` returns the clean total only. This amends the
+D1/D2 wording "raw must keep every dimension" and "a full pull for audit regardless".
+
+**Evidence (live API, a Haiku subagent and an Opus subagent; `[Certain]` from returned data):**
+- Spain 2023 exports to World: 227 rows in the full pull vs 1 in classic; the classic row equals the
+  C00/motCode 0/partner2Code 0 row. Italy and Tunisia return a single row even in the full pull, so the breakdown
+  exists for some reporters only.
+- Spain's customs codes: C00 total 4,342.9M USD; C03 (outright exportation) 1,929.0M, C06 (inward processing) 70.0M,
+  C07 (outward processing) 0.7M, C20 (CPC n.e.s.) 2,343.2M. C03+C06+C07+C20 equals the C00 total in value and weight.
+  The extra rows are a partition of the total, not extra trade. Inward processing is about 1.6% of Spain's exports,
+  so the customs breakdown does not carry the bottle-and-re-export story.
+- Bilateral imports, all reporters, 2023, HS 1509: 3,155 rows / 2.8 MB in classic vs 17,313 rows / 15.5 MB in full;
+  classic equals exactly the C00/0/0 subset. The full file is just under DuckDB's believed 16 MB object limit.
+- Reference files: `CustomsCodes.json` and `ModeOfTransportCodes.json` (public, no key). Mode codes: 0 total, 1000 air,
+  2100 sea, 3100 rail, 3200 road, 9200 postal, 9300 self-propelled.
+
+**Options.** A classic only; B full breakdown for everything (staging filters duplicates, filter rule is a
+dbt vs Power Query choice, files near or over the DuckDB limit); C classic default plus a full pull for a 3-reporter
+audit (Tunisia, Italy, Spain). C was revised after the second opinion: the 3-reporter sample re-proves what is
+already shown, repeats the D2 objection (picking reporters by story importance) and does not test coverage or
+older years; and only Spain actually has breakdown rows.
+
+**Decision.**
+- **Classic is the default for every main pull** (`mode=classic`).
+- **Audit:** an all-reporter full-breakdown pull, stored under `mode=full` and never fed into the fact table:
+  World 2023 and one older year (e.g. 2015), both flows, HS4 and HS6, plus bilateral 2023 exports at HS4
+  (about 4 to 6 calls). Checks: every full-breakdown key has a clean total row (anti-join against the classic
+  keys), classic equals C00/0/0, the extra rows add up to the total, and older years behave the same.
+- Staging builds facts from `mode=classic` only.
+
+**Amendments.**
+- D4: path gains a `mode=classic|full` segment; the manifest's sorted request key includes `breakdownMode`, so an
+  audit file can never be taken as a newer version of a classic call.
+- D5: `breakdownMode` is on the allowlist; a classic file containing any row other than C00/0/0 fails the call;
+  the 5x smaller files reduce chunk counts and the call budget estimate.
+- D1/D2: "raw keeps every column of each response; full-breakdown rows are an audit sample". The D1 note that raw must
+  keep every dimension is superseded.
+
+**Consequences / open items.**
+- Classic removes one "remove duplicates" candidate from the Power Query work (brief §7.1/§7.6). The remaining
+  guaranteed downstream dedup is the IOC balance-sheet revisions (M5, the riskiest milestone). Whether to keep the
+  bilateral partner=World drop in Power Query as a guaranteed dedup step is a layer-boundary choice, still open.
+- If the audit finds a key without a clean total row, a top-up pull in full breakdown is needed for that case.
+- The largest audit file may exceed DuckDB's 16 MB object limit; if so, staging reads it via Python.
+- Full pulls can time out (one Spain full pull failed with no HTTP status and succeeded on retry): explicit timeout
+  and retry stay in D5.
+
+---
+
+## D7 — Re-export flows (decided 2026-11-16): skip for now
+
+**Context.** Comtrade has four flows: M import, X export, RX re-export, RM re-import. D5's allowlist allows X and M
+only, while the brief's `dim_flow` lists import / export / re-export.
+
+**Evidence (live API; Opus subagent with sources, figures `[Certain]` from its calls, sources not fetched by me):**
+- With classic mode, 2023, HS 1509, World partner: RX has 26 reporters (Spain 363.1M USD / 53,200 t, Italy 210.1M USD /
+  29,400 t, USA 41.4M, UAE 13.5M); RM has 11 reporters (Spain 8.8M USD); RX for HS 1510 has 11 reporters.
+- **RX is a part of X, not an addition to it.** Comtrade defines X = DX + RX + XIP + XOP and M = FM + RM + MIP + MOP.
+  Spain 2023: DX 3,909.1 + RX 363.1 + XIP 70.0 + XOP 0.7 = 4,342.9M USD = X exactly (weights 661.3 vs 661.4 kt);
+  Spain 2019 and Italy 2019 tie the same way. The brief's three-way `dim_flow` would double-count if summed.
+- IMTS 2010 para 2.18 defines re-exports as exports of foreign goods previously recorded as imports, tested by
+  origin, not by "no processing". In concept, bottled imported oil leaving Spain can be a re-export, but in practice
+  it is rarely flagged RX: Italy imported about 400.6 kt and exported about 284.3 kt in 2023 but flagged only 29.4 kt
+  as RX. RX therefore badly undercounts the hub flow and cannot carry the finding. (An earlier explanation in chat that
+  bottled oil is "an ordinary export, not a re-export" was only half right.)
+- Spain 2019 HS4 X and DX have `netWgt` = 0 while RX has weight: missing weight is not only a Tunisia problem.
+
+**Options.** A skip (allowlist stays X and M); B pull RX and RM at World level, HS4, classic (about 28 small calls) as an
+"of which" measure; C model re-exports in the fact table now (rejected: double-counting).
+
+**Decision: A, skip for now.** Reason: it does not advance the finding, the evidence needed for the defense is already
+logged here, and M1 is behind schedule. Reversible: a later pull is cheap.
+
+**Rules and consequences.**
+- **Never add X and RX, or M and RM.** `dim_flow` is import / export only; re-export, if added later, is an "of which"
+  measure of exports.
+- World X already counts the same oil more than once along a trade chain (Tunisia to Italy, then Italy to the USA).
+  This is inherent to customs data, not caused by RX.
+- If added later: allowlist gains RX and RM (and DX, XIP, XOP for an X = sum-of-parts check); the HS4 vs HS6
+  reconciliation should run per flow; the IOC world-export reconciliation uses X only.
+
+---
+
+## D8 — Framing of the central finding (decided 2026-11-16)
+
+**Context.** Brief §1 says Italy and Spain import oil, bottle it and "re-export at a large multiple", and §13 names a
+headline measure "bottled re-export UV minus bulk-origin UV". Evidence gathered during M1 does not support a large multiple.
+
+**Evidence (an Opus subagent's Comtrade calls and arithmetic, 2023; not re-verified by me):**
+- US imports of extra virgin oil (HS 150920), same border / HS6 / CIF valuation: Italy 6.96, Spain 6.52, Tunisia 5.71
+  USD/kg. Ratios Italy/Tunisia 1.22x, Spain/Tunisia 1.14x (Tunisia 12 to 18% cheaper).
+- Italy's average import price about 6.36 USD/kg vs its extra-EU extra virgin export price 8.03: 1.26x.
+- Spain exports at about 6.57 and Italy at about 7.77 USD/kg (HS 1509 total) vs Tunisian oil arriving at 5.55 and 6.38
+  (CIF, mixed grades).
+- Italy imported about 400.6 kt (about 2.55B USD) and exported about 284.3 kt (about 2.21B USD): trade data cannot show
+  "capture", only gross price differences. Spain's 661 kt of exports are mostly its own domestic oil.
+- HS6 has no bottled-vs-bulk split; RX undercounts the hub flow (D7).
+
+**Options.** A keep the brief's framing and let the data decide (invites choosing the answer after seeing the data).
+B "dollars captured" = price gap x hub volume (rejected: multiplies a gap measured on imported oil by volumes that are
+mostly domestic oil, mixes CIF and FOB, a gap is not a margin, double counting along trade chains). C add IOC price
+bulletins to split bulk from bottled (too costly and uncertain before 30 Nov; stays optional after M5).
+
+**Decision: B' (origin price discount), with the threshold rule fixed before looking at the data.**
+- **Measure:** origin price discount = 1 - UV(Tunisia) / UV(hub), at the same importer and the same HS6 code.
+  Labelled on the dashboard "border price gap, not margin".
+- **Candidate headlines:** (1) "Same oil, cheaper passport": Tunisia's discount at the same border and whether it
+  widened or narrowed through the 2023-24 spike and the 2025 fall. (2) "Tunisia sells volume, others sell price":
+  Tunisia's share of world export volume vs its share of value, plus destination concentration (mirror data).
+- **Test in the first .pbix:** one line chart of export unit value by year, 2012-2025, HS4, partner World, for Tunisia,
+  Spain, Italy, Greece and Portugal, plus a `Hub/Tunisia UV ratio` measure that returns BLANK where weight is 0.
+- **Rule (fixed now, `[Guessing]` on the thresholds):** if the ratio stays below about 1.5 in every year that has
+  weight, the "large multiple" framing is dropped. If it reaches 2 or more in some years, it is kept and those years
+  are named.
+
+**Limits and consequences.**
+- The same-border comparison exists for 2023 only (D1 pulls bilateral rows for 2023). The time series uses World-level
+  unit values, which are FOB vs FOB but not same-market.
+- Tunisia's 2023 World-level weight is missing (D3), so the ratio is blank in the spike year unless the mirror-based
+  estimate (about 195 kt, about 6.1 USD/kg, plus or minus 10%) is used and labelled as an estimate.
+- The brief's §1, §11 (page 2) and §13 (headline measure) wording is superseded by this entry. The brief file itself is
+  not edited unless the user asks. The "bottled re-export UV minus bulk-origin UV" measure cannot be computed.
+- Optional later idea (not checked): US tariff lines split extra virgin oil into container under 18 kg (bottled) and
+  bulk; US Census import data at that level could test bottled-vs-bulk directly if reachable without a login.
+
+---
+
+## D9 — How the M1 weight gate is measured (decided 2026-11-16)
+
+**Context.** The M1 gate asks whether `netWgt` is populated well enough to compute unit value. A first definition
+(weight missing = `netWgt` null or 0 on the HS4 row; labels usable/partial/unusable at 90% and 50%; pass if Italy and
+Spain are usable in at least 10 of 13 years) was reviewed by an Opus subagent that ran 8 test calls (figures
+`[Certain]` from its returned data, not re-run by me).
+
+**Evidence (exports, 2012-2024, five chart reporters, HS4 and HS6, classic, World partner):**
+- Italy: complete in 13 of 13 years, no estimated weights.
+- Spain: HS4 weight 0 in 2012, 2016, 2019 (HS6 lines with weight cover 23%, 22%, 81% of value). 2014: HS4 says 1,126 kt,
+  HS6 lines sum to 887 kt. 2016: `netWgt` 0 but `qty` 924.5 kt in kg (`qtyUnitCode` 8), 3.81 USD/kg; Greece 2017 same
+  pattern. Under the first definition Spain would have failed its own gate (9 of 13).
+- Tunisia: 2012-2022 complete. 2023: 36% of value covered; the covered lines give 7.67 USD/kg, above Spain's 6.57,
+  which would reverse the finding (confirms "partial coverage = blank"). 2024: HS4 weight 0 but HS6 lines cover 100% of
+  value (156.7 kt, 9.98 USD/kg vs Spain 8.29), every line flagged as estimated weight.
+- Portugal 2019: HS4 shows 175.9 kt (estimated) while the main HS6 line (90% of value) has no weight; an HS4-based
+  check would wrongly pass. Portugal's main line is estimated in 10 of 13 years, Greece's in 5; counting only
+  reported weights Portugal is usable in 3 of 13 years.
+- HS4 vs HS6 value matches within 0.03% in 63 of 65 reporter-years; coverage is all-or-nothing (100% or 81% and below).
+  But 21 of 119 reporters mismatch in 2023 exports (e.g. Argentina 218M at HS4 vs 4M at HS6).
+- All reporters, 2023 exports: 12 of 119 have value but no weight = 1,393.9M USD, 11.7% of world value (Tunisia 10.2%,
+  France 114M, Lebanon 37M, Egypt 20M). 2023 imports: 27 of 167, 1,084M USD, 9.1%. 2016 exports: 5 reporters, 48.8%
+  of world value (Spain). Estimated weight is 22% of world export value and 67% of world import value (HS4, World).
+- A 13-year `period` list was rejected with HTTP 400 (`[Likely]` cap of 12 periods per call).
+
+**Decision.**
+- **Coverage is computed on HS6 rows.** Weight = `netWgt`, else `qty` when `qtyUnitCode` = 8 (kg).
+- **Four classes** per reporter x year x flow:
+  - Reported: at least 99% of value has weight, no estimated line carries more than 10% of value, and the HS6 value
+    sum is within 0.5% of HS4.
+  - Estimated: fully covered but flagged estimated; drawn with a distinct marker and kept out of the headline.
+  - Missing.
+  - No data (never counted as 0% coverage).
+- Row share and the 50% band are dropped. Weights are compared at HS6 only; HS4 vs HS6 is compared in value (0.5%).
+- **Unit value is computed only where weight exists; partial coverage shows blank**, never "slightly off".
+- **Pairwise gate** (the headline is a ratio, so both countries must report): passes if Tunisia-Italy and Tunisia-Spain
+  each have at least 5 years where both are Reported. On the sample both pass (Tunisia-Italy 11 years, Tunisia-Spain
+  6: 2013, 2015, 2018, 2020-2022).
+- **The M1 profile also includes** an all-reporter yearly "share of world value with weight", by class, for headline 2.
+- 2025 is excluded from pass/fail and labelled incomplete on the chart (98 reporters vs 119 in 2023).
+
+**Caveats.**
+- The pass line was set after seeing sample data, so it is partly post-hoc. Defence: the changes fix wrong definitions
+  (HS4 base, ignored `qty`), not thresholds adjusted to pass, and the pairwise rule follows from D8's ratio measure,
+  which was set first. The "at least 5 years" line is a guess (`[Guessing]`).
+- Estimated weights may be partly circular if Comtrade derives them from value (`[Guessing]`): unit values built on
+  them could shrink the discount. Importers' weights, used by the mirror fallback, are 67% estimated at world level.
+  Before the Tunisia mirror fallback (D3, about 195 kt at about 6.1 USD/kg) is trusted, check whether the importers'
+  weights in that estimate are reported or estimated. Not yet checked.
+- These numbers come from ad hoc scripts. The real pipeline must reproduce them as the M1 output.
+
+**Amends D5.** Period lists in a request must be chunked to at most 12 periods (the allowlist and the chunk planner
+enforce it); `qty`, `qtyUnitCode` and `isNetWgtEstimated` are kept in raw and used in staging.
+
+---
+
+## D10 — Project setup (decided 2026-11-16)
+
+**Context.** Last decision before the extractor. Schedule is tight (first .pbix due about 18 Nov, no data landed yet),
+so setup stays minimal.
+
+**Decision.**
+- `uv` project, Python 3.11. Dependencies for now: `httpx` (API calls), `duckdb` (profile), `python-dotenv` (`.env`).
+- **`dbt-duckdb` is deliberately not installed yet**: not needed before M2, and an install problem on Windows would cost
+  time now. Test the install early in M2.
+- Layout: `pyproject.toml`; `src/oliveoil/` with `allowlist.py` (D5 pre-flight checks, 12-period chunking), `client.py`
+  (5 s throttle, explicit timeout, retries, cap check), `landing.py` (raw files, manifest, `run=<timestamp>` layout
+  from D4), `plans.py` (World 2012-2025, bilateral 2023, audit from D6), `pull.py` (runs a plan); `sql/profile/` for the
+  D9 gate queries run with DuckDB; `data/` ignored by git.
+- No unit-test suite. "Test" here means `dbt test`, the reconciliation and a visual check (brief §2.3). A few small
+  self-checks only for the allowlist and the manifest, the silent-failure guards from D5.
+- First commit (only when the user asks): `.gitignore`, the brief, `DECISIONS.md`, `pyproject.toml`, the `src/` skeleton.
+- Extractors are plain callable modules; orchestration (Dagster) is deferred to M6, which is droppable.
+
+**Rejected.** Installing dbt now (install risk, no use before M2); notebooks (retry, manifest and guard logic is
+awkward there); reusing the subagents' ad hoc scratchpad scripts (kept only as reference numbers to check the
+pipeline against).

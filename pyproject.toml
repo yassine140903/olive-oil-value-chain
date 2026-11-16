@@ -1,0 +1,17 @@
+[project]
+name = "oliveoil"
+version = "0.1.0"
+description = "Global olive oil trade: Comtrade extraction and profiling (Power BI TP, FST)."
+requires-python = ">=3.11"
+dependencies = [
+    "httpx",
+    "duckdb",
+    "python-dotenv",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/oliveoil"]
