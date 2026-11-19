@@ -494,3 +494,42 @@ run, or the pipeline picks a safe default and says so. Silent data loss or doubl
 
 **Consequences.** The first real pull is still the first true test: field names, file sizes and the reporter
 reference layout have only been checked against synthetic data.
+
+---
+
+## D12 — M1 gate result and gate scope: HS 1509 only (decided 2026-11-19)
+
+**Context.** First real pull: `world` plan, run `run=20261119T085642Z`, 57 of 57 calls ok on the first attempt, no
+empty responses, no warnings, no cap hits (largest file 809 rows, 0.73 MB). Before the pull, the allowlist caught a
+wrong Italy code (381; the reference list says 380); fixed in code, no call spent. Every field the code assumed exists
+in real rows, including `isQtyEstimated`.
+
+**Evidence.**
+- Measured on HS 1509 + 1510 (as built), the gate passed with Tunisia-Italy 11 years and Tunisia-Spain 5, below D9's
+  sample (6). Cause: HS 1510 (olive-pomace oil) lines with value but no weight. Italy 2023: 151010, 46.5M USD, no
+  weight, coverage 98%; Italy 2024 the same; Spain 2013: 1510, 180.5M USD, no weight, coverage 94%. The 1509 lines in
+  those years have full weights.
+- Measured on HS 1509 only, the pipeline reproduces D9's sample exactly: Italy reported every year, Tunisia-Italy 11
+  years (2012-2022), Tunisia-Spain 6 (2013, 2015, 2018, 2020-2022). 2023 world exports with no weight: 12.0% of value
+  (D9: 11.7%). So D9's sample was effectively 1509-only.
+- Fix 3 (D11) mattered: Spain 2016's main line (150910, 2.74bn USD) has no `netWgt` and an estimated `qty`
+  (712.7 kt), so Spain 2016 and 2017 are now "estimated", not "reported".
+
+**Options.** A: gate and headline on HS 1509 only. B: keep 1509 + 1510 as one "olive oils" total.
+
+**Decision: A. Amends D3 and D9.** The weight gate, coverage classes, world share and headline unit values use HS 1509
+(olive oil) only. HS 1510 stays in the pull and in raw, and can be shown separately; it never decides a gate year.
+Reasoning: the value-capture story is about olive oil (bulk vs bottled); pomace is a different, lower-value product
+with patchy weights, and including it threw out good olive-oil years. Under B, the pass sat exactly on the "at least
+5 years" line, which D9 tagged `[Guessing]`.
+
+**M1 gate result: PASS.** Tunisia-Italy 11 years, Tunisia-Spain 6 years where both report weight. Tunisia: 2012-2022
+reported, 2023 missing (35% coverage, as in D3), 2024 estimated, 2025 no data.
+
+**Consequences / open items.**
+- Check whether IOC's published trade totals include pomace oil before the reconciliation (brief §2.3); this decides
+  whether the reconciliation compares against 1509 or 1509 + 1510. `[Guessing]` that IOC includes it.
+- 153 reporter-years have an HS4/HS6 value gap above 0.5% (all reporters, both flows, 2012-2025). Not blocking;
+  revisit in M2 when choosing which level feeds the fact table (D3).
+- Still open from D9: whether the importers' weights in the Tunisia 2023 mirror estimate are reported or estimated.
+  Needs the bilateral pull (5 requests).

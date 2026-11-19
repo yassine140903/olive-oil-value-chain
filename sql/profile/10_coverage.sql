@@ -1,4 +1,4 @@
--- D9: weight coverage per reporter x year x flow, computed on HS6 rows of the World-partner pull.
+-- D9 (scope from D12: HS 1509 olive oil only; 1510 pomace stays in raw): weight coverage per reporter x year x flow, computed on HS6 rows of the World-partner pull.
 --
 -- value_ref  = the larger of the HS4 value and the HS6 sum. If HS6 lines add up to less than HS4, value exists that
 --              no HS6 line shows (Tunisia 2023, D3), so it counts as value without weight.
@@ -14,13 +14,13 @@ with hs6 as (
            sum(value) filter (where weight_kg > 0) as value_hs6_with_weight,
            max(value) filter (where weight_kg > 0 and weight_is_estimated) as biggest_estimated_line
     from weighted_rows
-    where level = 'world' and hs = 'hs6' and partnerCode = 0
+    where level = 'world' and hs = 'hs6' and partnerCode = 0 and cmdCode like '1509%'   -- D12: olive oil only
     group by reporterCode, year, flow
 ),
 hs4 as (
     select reporterCode, any_value(reporterDesc) as reporter, year, flow, sum(value) as value_hs4
     from weighted_rows
-    where level = 'world' and hs = 'hs4' and partnerCode = 0
+    where level = 'world' and hs = 'hs4' and partnerCode = 0 and cmdCode = '1509'        -- D12: olive oil only
     group by reporterCode, year, flow
 ),
 joined as (
