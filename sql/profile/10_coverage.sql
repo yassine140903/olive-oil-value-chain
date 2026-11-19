@@ -56,7 +56,7 @@ from measured;
 -- The five chart reporters, every year and flow. A combination with no rows at all is "no_data", not 0% coverage.
 with grid as (
     select r.code as reporterCode, r.name as reporter, y.year, f.flow
-    from (values (788, 'Tunisia'), (381, 'Italy'), (724, 'Spain'), (300, 'Greece'), (620, 'Portugal')) as r(code, name)
+    from (values (788, 'Tunisia'), (380, 'Italy'), (724, 'Spain'), (300, 'Greece'), (620, 'Portugal')) as r(code, name)
     cross join (select unnest(range(2012, 2026)) as year) y
     cross join (values ('X'), ('M')) as f(flow)
 )

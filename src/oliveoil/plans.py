@@ -75,7 +75,7 @@ def audit_plan() -> list[Job]:
 
 PLANS = {"world": world_plan, "bilateral": bilateral_plan, "audit": audit_plan}
 
-ITALY = 381
+ITALY = 380
 
 
 def canary_job() -> Job:

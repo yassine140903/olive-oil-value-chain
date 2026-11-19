@@ -7,7 +7,7 @@ with reported as (
 ),
 pairs as (
     select 'Tunisia-Italy' as pair, t.year from reported t join reported o on o.year = t.year
-    where t.reporterCode = 788 and o.reporterCode = 381
+    where t.reporterCode = 788 and o.reporterCode = 380
     union all
     select 'Tunisia-Spain', t.year from reported t join reported o on o.year = t.year
     where t.reporterCode = 788 and o.reporterCode = 724

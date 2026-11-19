@@ -41,9 +41,9 @@ def check_allowlist() -> None:
     must_fail({**GOOD, "cmdCode": "1509,150999"})              # API would silently drop 150999
     must_fail({**GOOD, "breakdownMode": "complete"})
     must_fail({k: v for k, v in GOOD.items() if k != "maxRecords"})   # cap check needs an explicit maxRecords
-    must_fail({**GOOD, "reporterCode": "381"})                 # no reference list given
-    must_fail({**GOOD, "reporterCode": "381,99999"}, {381, 724})   # unknown reporter inside a list
-    validate_request({**GOOD, "reporterCode": "381,724"}, {381, 724})
+    must_fail({**GOOD, "reporterCode": "380"})                 # no reference list given
+    must_fail({**GOOD, "reporterCode": "380,99999"}, {380, 724})   # unknown reporter inside a list
+    validate_request({**GOOD, "reporterCode": "380,724"}, {380, 724})
 
     assert [len(c) for c in chunk_periods(list(range(2012, 2026)), 99)] == [12, 2]    # never more than 12
     assert chunk_periods([2012, 2013, 2014], 1) == [[2012], [2013], [2014]]
@@ -86,7 +86,7 @@ class FakeClient:
 
 
 def check_manifest() -> None:
-    reporters = set(range(1, 200)) | {381}      # 200 codes: two halves of 100
+    reporters = set(range(1, 200)) | {380}      # 200 codes: two halves of 100
     jobs = [Job("classic", "world", "hs4", "X", (y,)) for y in (2012, 2013, 2014, 2015, 2016)]
     with tempfile.TemporaryDirectory() as tmp:
         exit_code = run_with("selfcheck", jobs, FakeClient(), reporters, Path(tmp))
@@ -209,7 +209,7 @@ def check_request_budget() -> None:
                          request_limit=2)
     jobs = [Job("classic", "world", "hs4", "X", (2023,)), Job("classic", "world", "hs4", "M", (2023,))]
     with tempfile.TemporaryDirectory() as tmp:
-        exit_code = run_with("selfcheck", jobs, client, set(range(1, 200)) | {381}, Path(tmp))   # canary + job 1, then stop
+        exit_code = run_with("selfcheck", jobs, client, set(range(1, 200)) | {380}, Path(tmp))   # canary + job 1, then stop
         (run_dir,) = Path(tmp).iterdir()
         assert exit_code == 2 and not (run_dir / "_SUCCESS").exists()
         assert len(landing.read_manifest(run_dir)) == 2
