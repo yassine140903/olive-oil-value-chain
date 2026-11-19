@@ -573,3 +573,118 @@ bilateral classic pull. The pipeline reproduces D3's figures exactly: 77 importe
 - Comtrade returns `reporterDesc`/`partnerDesc` as null in bilateral pulls; names come from the reference list.
 - The failed audit run stays in raw (D4) and shows as 9 failed calls in the manifest summary; expected.
 - Checks are run with `uv run python -m oliveoil.checks [audit|mirror|all]`.
+
+---
+
+## D14 — Trade fact grain is yearly (decided 2026-11-19)
+
+**Context.** The brief (§9) sets `fact_trade_flow` at month grain with a month-level `dim_date`. D1 pulled yearly
+data for every reporter and left monthly availability as an open check, which was never run. M3 is overdue.
+
+**Options.** A: yearly grain. B: monthly grain, which needs a new pull, a new weight gate and possibly mixed grain.
+
+**Decision: A. Amends the brief §9 and closes the D1 open item.** Trade facts are at year grain; the time dimension is
+a year table, not a month-level `dim_date`.
+
+**Reasoning.** Everything landed and gated in M1 is yearly. Monthly data would cost a re-extract and a re-run of the
+gate with no time left for it, and Tunisia returned no monthly rows in the two months probed in D1.
+
+**Consequences.**
+- The brief's 12-month rolling average measure is dropped. Year-on-year growth and a 3-year average cover the brief's
+  "growth rate" and "average" archetypes (§7.2, §13).
+- The year table is built in Power Query or DAX, not dbt (D17).
+- 2025 rows are loaded and flagged incomplete (98 reporters vs 119 in 2023, D5/D9).
+
+---
+
+## D15 — Two trade fact tables: world-level and bilateral (decided 2026-11-19)
+
+**Context.** World rows (partner = World) are sums of bilateral rows (D1). One table holding both would double-count
+any total that does not filter on partner.
+
+**Options.** A: one fact with partner = World as a row and a flag. B: two fact tables sharing the dimensions.
+
+**Decision: B.** `fact_trade_world` at grain (reporter, commodity, flow, year), 2012-2025; `fact_trade_bilateral` at
+grain (reporter, partner, commodity, flow, year), 2023 only. Both share `dim_country`, `dim_commodity`, `dim_flow`
+and the year table.
+
+**Reasoning.** Each table has one clean grain, the double count cannot happen by construction, and the model reads as a
+star schema with two facts. Under A, every measure would need a partner filter, and one missing filter silently
+doubles a number.
+
+**Consequences.**
+- The global page time series reads `fact_trade_world`; the 2023 trade map and same-border comparisons (D8) read
+  `fact_trade_bilateral`.
+- Bilateral partner = World rows are dropped in Power Query, not dbt (D17). A total check on page 1 exposes a
+  missed drop at once (bilateral totals would be about double).
+- `dim_flow` stays import / export only (D7).
+
+---
+
+## D16 — HS6 lines plus an explicit "not split by grade" line (decided 2026-11-19)
+
+**Context.** D3 kept HS4 and HS6 separate and left which one feeds the fact table to M2. D12 counted reporter-years
+with an HS4/HS6 value gap above 0.5%.
+
+**Evidence (`run=20261119T085642Z`, world level, C00/0/0, `[Certain]` from the data).**
+- HS 1509: 153 reporter-year-flows have a gap above 0.5%; in every one HS4 is larger than the HS6 sum, never smaller.
+  Total gap 1,146M USD, 0.46% of all HS4 value. Tunisia 2023 exports alone are 777.5M (64% of Tunisia's 2023 value,
+  about two thirds of all the gap). Next: Brazil imports 2022 (102.6M), Mexico several years (7-79M).
+- In no gap case does HS4 carry weight beyond the HS6 lines: the gap is value without weight.
+- HS 1510 shows the same pattern: 89 cases, 108.3M USD.
+
+**Options.**
+- A. HS4 only: totals right, grades lost.
+- B. HS6 only: grades kept, 1.1bn USD lost silently, including two thirds of Tunisia 2023.
+- C. Two fact levels (HS4 and HS6). No made-up rows and the gap becomes a DAX measure, but with D15 it means up to four
+  fact tables, a doubled measure set, and a grade slicer the HS4 totals cannot respond to, so one page can show
+  numbers that disagree.
+- D. HS6 lines plus, per reporter-flow-year, one line equal to HS4 minus the HS6 sum, with no weight.
+
+**Decision: D.** Facts load HS6 lines as reported, plus a remainder line where HS4 exceeds the HS6 sum. The remainder
+has its own `dim_commodity` member ("1509 not split by grade", and the same for 1510), value only, weight null, and a
+flag `is_hs4_remainder`.
+
+**Reasoning.** Every total equals what the country reported at heading level, and grade detail is kept. Grade detail
+is needed to answer the obvious attack on the finding (D8): "Italy's unit value is higher because it sells more extra
+virgin". The remainder is reported data (heading minus its lines), labelled as a difference, never estimated.
+Comtrade itself uses residual members (reporter 490 "Other Asia, nes"). Chosen over C because a dashboard whose
+numbers disagree on the same page is the bigger defense risk; C was the closest alternative.
+
+**Consequences.**
+- dbt tests: per reporter-flow-year, the fact total equals the HS4 value; the remainder is never negative.
+- The unit value measure uses only rows with weight, and blanks partial coverage (D9). Dividing all value by all
+  weight would give Tunisia 2023 about 21.5 USD/kg (1,207.6M / 56.1M kg), which is wrong.
+- Grade-mix visuals must show the "not split" share next to the grades (Tunisia 2023 grades describe 36% of value).
+- A DAX measure "share of value not split by grade" doubles as a data-quality indicator.
+- `dim_commodity` maps both HS vintages (pre-2022 150910/150990/151000, HS2022 150920/150930/150940/150990/
+  151010/151090) to a grade group that is stable across vintages; the code as reported is kept.
+- HS 1510 stays in the facts under its own codes; headline measures filter to HS 1509 (D12).
+- Why Tunisia 2023 is reported mostly at HS4 is unknown (`[Guessing]`: heading-level reporting, as in D3).
+
+---
+
+## D17 — Layer boundary: dbt, Power Query, DAX (decided 2026-11-19)
+
+**Context.** The brief grades Power Query work (§7.1, §7.6). If dbt delivers a finished model, those marks are lost.
+D6 left the bilateral partner = World drop as an open layer-boundary choice.
+
+**Decision.**
+- **dbt** delivers: keys and codes, raw measures (`value_usd`, `net_weight_kg`), a weight status column
+  (reported / estimated / missing, D9), the HS4 remainder line (D16), and tests for grain uniqueness, referential
+  integrity and the HS4 reconciliation. Output is Parquet.
+- **Power Query** does: country display names and region grouping, the `is_eu` and `is_bulk_origin` flags, the year
+  table, missing-weight handling, and dropping partner = World rows from the bilateral fact (closes the D6 item).
+- **DAX** does: unit value (a ratio, so a measure, never a stored or summed column), growth and average measures, the
+  value-capture ratios (D8).
+
+**Reasoning.** dbt keeps what must be right and tested (grain, keys, reconciliation); Power Query gets real, gradeable
+cleaning work that a viewer can follow; DAX keeps non-additive ratios where they aggregate correctly.
+
+**Consequences.**
+- The partner = World drop in Power Query is a known risk: if skipped, bilateral totals double. A page 1 total check
+  catches it.
+- Reporter 490 ("Other Asia, nes", Taiwan) needs a display label in Power Query.
+- No EU-bloc reporter (code 97) is in the world-level raw data, so EU double counting does not arise on the Comtrade
+  side; it remains a concern for IOC data (brief §10.4, M5).
+- Each item here is a paragraph for the 5-page doc's layer-boundary section.
