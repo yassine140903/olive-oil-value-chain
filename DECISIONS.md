@@ -441,3 +441,56 @@ so setup stays minimal.
 **Rejected.** Installing dbt now (install risk, no use before M2); notebooks (retry, manifest and guard logic is
 awkward there); reusing the subagents' ad hoc scratchpad scripts (kept only as reference numbers to check the
 pipeline against).
+
+---
+
+## D11 — Fixes from the extractor code review (decided 2026-11-19)
+
+**Context.** A Sonnet subagent built the M1 extractor from D1-D10. A review of all the code (no real API call yet)
+found ten possible bugs. Each was decided one by one. The common rule: no silent failure. A problem either stops the
+run, or the pipeline picks a safe default and says so. Silent data loss or double counting is never acceptable.
+
+**Decisions.**
+1. **Duplicate rows stop the profile.** A reporter-split pull and an unsplit pull of the same call have different
+   request keys, so "newest per request key" (D4) keeps both and doubles every value. Splits are unlikely at our row
+   counts, so this is detected, not resolved: a grain guard runs before the gate and stops on any duplicate.
+   Rejected: resolving it per "call slot" (30-40 lines, only needed if a split ever happens).
+2. **An empty re-pull does not replace good data. Amends D4 and D5.4.** If the newest ok file for a request key has
+   0 rows and an older ok file has rows, the older non-empty file is used and the profile prints a warning listing
+   every such override. Reasoning: an empty 200 after a non-empty one is far more likely a glitch than a real
+   withdrawal; the warning keeps the rare real withdrawal visible. Rejected: silent fallback (hides real withdrawals),
+   stop-and-ask (fits D4/D5.4 as written but turns an expected glitch into manual work).
+3. **The estimated flag follows the weight's source (clarifies D9).** Weight from `netWgt` uses `isNetWgtEstimated`;
+   weight from `qty` (kg) uses `isQtyEstimated`. Before, `qty`-based weights were always "reported", which bypassed
+   D9's rule. The field name is to be confirmed on the first real response.
+4. **Minimal data contract on classic rows (tightens D6).** A classic row missing `customsCode`, `motCode` or
+   `partner2Code` fails the call; values are compared as text, so `"0"` and `0` both pass. If the assumption is wrong,
+   the canary fails on the first call (cost: one call). Production systems do the same with declared schemas
+   (Pydantic, JSON Schema, dbt contracts) and quarantine tables; at about 72 calls, hand-written checks and failing the
+   whole call are enough.
+5. **The gate reads world files only.** DuckDB reads each response as one JSON object with a 32 MB limit, and one
+   oversized file would block the whole read. The gate never uses bilateral rows, so it no longer reads them. The
+   profile prints the largest file size per run; the D4 "test on the largest bilateral file" item stays open for the
+   mirror query. D6 measured 3,155 classic bilateral rows in 2.8 MB, so the limit is probably not a problem.
+6. **Verification problems stop the profile (enforces D5.7).** A missing file or a hash or row-count mismatch means
+   raw immutability (D4) was broken, so nothing downstream is trusted. Unlike fix 2, there is no safe automatic choice:
+   automatic fallback is for expected glitches, a hard stop is for broken guarantees.
+7. **Request budget per run (enforces D4).** The client counts every HTTP request (retries, splits and reference
+   downloads included) and stops the run at 450. The counter is per run, not per day.
+8. **Quota stop.** The free key allows 500 calls/day and also throttles at about 1 call/second (UN Comtrade wiki,
+   `[Likely]`). A throttle 429 clears in seconds; a quota 429 does not. So 429 is still retried, and the run stops only
+   if a call ends failed after any attempt got a 429.
+9. **A cap-hit parent call is not a failure.** Its split halves carry the data; the manifest summary counts failed as
+   `not ok and not at_cap`.
+10. **Known limitation, not fixed:** `pull reference` needs a key in `.env` although the download is public. Nobody
+    else runs the pipeline.
+
+**Clarifications of earlier entries (from the build).**
+- D6: the audit is 9 calls, not "about 4 to 6": flows are pulled separately to fit the D4 `flow=` folder.
+- D2/D4: "chunk" is a reporter batch, used only when a response hits the cap. One call per (hs level, flow, year).
+- D5.5: an empty canary fails the run; an empty all-reporter World call for a year up to 2023 is landed (D5.4) and
+  raises an alarm instead of failing.
+- `_SUCCESS` is written even if some calls failed, as D5.7 defines it.
+
+**Consequences.** The first real pull is still the first true test: field names, file sizes and the reporter
+reference layout have only been checked against synthetic data.
