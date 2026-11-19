@@ -21,7 +21,7 @@ DATA_URL = "https://comtradeapi.un.org/data/v1/get/C/A/HS"   # C = goods, A = an
 REPORTERS_URL = "https://comtradeapi.un.org/files/v1/app/reference/Reporters.json"   # public, no key (D5)
 
 THROTTLE_SECONDS = 5.0            # D10
-TIMEOUT = httpx.Timeout(120.0, connect=15.0)   # full-breakdown pulls are slow (D6); never wait forever
+TIMEOUT = httpx.Timeout(120.0, connect=15.0)   # plus (full breakdown) pulls are slow (D6); never wait forever
 ATTEMPTS = 3                      # D5.3
 BACKOFF_SECONDS = 15.0            # wait 15 s, then 30 s between attempts
 # Review fix 7: 500 calls/day free quota (D4) minus a margin. The counter is per run (per client), not per day.

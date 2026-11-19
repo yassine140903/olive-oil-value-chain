@@ -15,7 +15,7 @@ select * from read_json(
 );
 
 -- Good files per request key (D4: "latest" is decided per request, not per run).
--- A failed call has no file; an audit call (mode=full) has its own request key (D6), so it never replaces a classic one.
+-- A failed call has no file; an audit call (mode=plus) has its own request key (D6), so it never replaces a classic one.
 create or replace view ok_candidates as
 select run || '/' || file as file_key, request_key, run, logged_at, rows
 from manifest

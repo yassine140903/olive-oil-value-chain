@@ -50,12 +50,13 @@ def largest_response_mb(run_dir: Path) -> str:
     return f"largest response file {size / 1_000_000:.2f} MB uncompressed ({path.relative_to(run_dir).as_posix()})"
 
 
-def main(data_root: Path = PROJECT_ROOT) -> int:
-    os.chdir(data_root)                         # the SQL files use paths relative to the root that holds data/
+def verification(data_root: Path, what: str = "profiled") -> bool:
+    """Verify every run's manifest (D5.7, review fix 6) and print one line per run. False = stop: nothing may be read.
+    Shared with checks.py; `what` only changes the wording of the failure message."""
     runs = sorted((data_root / "data" / "raw" / "comtrade").glob("run=*/_manifest.jsonl"))
     if not runs:
         print("no landed runs under data/raw/comtrade/")
-        return 1
+        return False
 
     all_problems = []
     for manifest in runs:
@@ -64,21 +65,32 @@ def main(data_root: Path = PROJECT_ROOT) -> int:
               f"{largest_response_mb(manifest.parent)}")
         all_problems += [f"{manifest.parent.name}: {problem}" for problem in problems]
     if all_problems:                            # review fix 6: no SQL on files we cannot trust
-        print("\nVERIFICATION FAILED, nothing was profiled:")
+        print(f"\nVERIFICATION FAILED, nothing was {what}:")
         for problem in all_problems:
             print(f"  {problem}")
-        return 1
+        return False
+    return True
 
-    con = duckdb.connect()
-    setup_tables = run_file(con, SQL_DIR / "00_setup.sql")
 
-    # Review fix 2: say it loudly when an empty re-pull was skipped in favour of an older non-empty file.
+def print_empty_overrides(con) -> None:
+    """Review fix 2: say it loudly when an empty re-pull was skipped in favour of an older non-empty file."""
     overrides = con.execute("select request_key, skipped_empty_run, chosen_run from empty_overrides").fetchall()
     if overrides:
         print("\n" + "!" * 78)
         print(f"WARNING: {len(overrides)} request(s) have a newest file with 0 rows; an older non-empty file is used instead")
         print_table(["request_key", "skipped_empty_run", "chosen_run"], overrides)
         print("!" * 78)
+
+
+def main(data_root: Path = PROJECT_ROOT) -> int:
+    os.chdir(data_root)                         # the SQL files use paths relative to the root that holds data/
+    if not verification(data_root):
+        return 1
+
+    con = duckdb.connect()
+    setup_tables = run_file(con, SQL_DIR / "00_setup.sql")
+
+    print_empty_overrides(con)
 
     print("\n=== 00_setup.sql ===")
     for columns, rows in setup_tables:

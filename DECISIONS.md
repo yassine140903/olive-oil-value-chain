@@ -533,3 +533,43 @@ reported, 2023 missing (35% coverage, as in D3), 2024 estimated, 2025 no data.
   revisit in M2 when choosing which level feeds the fact table (D3).
 - Still open from D9: whether the importers' weights in the Tunisia 2023 mirror estimate are reported or estimated.
   Needs the bilateral pull (5 requests).
+
+---
+
+## D13 — Audit and mirror check results; breakdown mode is `plus` (decided 2026-11-19)
+
+**Context.** Last checks before M2: the D6 audit and the mirror check left open in D9/D12.
+
+**Audit mode fix. Amends D6.** The first audit run (`run=20261119T093741Z`) sent `breakdownMode=full`: all 9 calls
+returned HTTP 400 (not retried, per D5; 10 requests spent). "Full" was our label, not an API value. One live call
+confirmed the API value is `plus` (Spain 2023 HS 1509 exports to World: 200, 227 rows, the D6 count). The allowlist
+now allows `classic` and `plus`; audit files land under `mode=plus/` so the folder says what was sent. Lesson: the
+allowlist only protects against values we did not put on it; an allowlist value must be tested live once.
+
+**Audit results (`run=20261119T102212Z`, 10 of 10 ok; `[Certain]` from the data).** World 2015 and 2023, both flows,
+HS4 and HS6, plus bilateral 2023 exports at HS4: 3,784 to 193 keys per slot.
+- Every full-breakdown key has exactly one clean total row (C00/0/0): 0 keys without, 0 duplicated.
+- Clean total rows equal the classic rows for every key, value and weight (0 mismatches, 0 one-sided keys).
+- Breakdown rows add up to the total for every key, in each dimension (customs, transport mode, second partner):
+  worst gap 0.008%.
+- 2015 behaves like 2023; more reporters publish breakdowns in 2023 (65 of 122 exporters vs 35 of 127).
+- Conclusion: classic is exactly the clean total, so D6's "classic by default" holds for every reporter and both
+  years tested. No top-up full pull is needed.
+- The largest full-breakdown file is 15.92 MB (bilateral HS4 exports), under the 32 MB DuckDB limit we set.
+
+**Mirror check (closes the D9/D12 open item).** Importers' reports of HS 1509 imports from Tunisia, 2023, from the
+bilateral classic pull. The pipeline reproduces D3's figures exactly: 77 importers, 954.66M USD, 156.63M kg,
+6.10 USD/kg, 73 of 77 with weight covering 99.1% of value.
+- By weight class: reported 63 importers, 90.9% of value, 145.75M kg, 5.95 USD/kg; estimated 10 importers (mainly
+  France), 8.3%, 7.25 USD/kg; missing 4 (mainly Mexico), 0.9%.
+- On reported weights only, the mirror unit value is 5.95 USD/kg, against 6.10 on all value. Applied to Tunisia's
+  1,207.6M USD that gives about 203 kt instead of about 198 kt; both are inside D3's 185-205 kt range.
+- Conclusion: the Tunisia 2023 fallback rests mostly on reported weights (93% of the mirror weight), so the
+  circularity worry in D9 does not apply here. Using it stays a layer-boundary decision for M4/M5; the dashboard must
+  still label it an estimate.
+
+**Consequences / open items.**
+- Mexico appears to report HS 1509 imports at HS4 only (HS6 1.8M USD vs HS4 8.0M), like Tunisia 2023 in D3.
+- Comtrade returns `reporterDesc`/`partnerDesc` as null in bilateral pulls; names come from the reference list.
+- The failed audit run stays in raw (D4) and shows as 9 failed calls in the manifest summary; expected.
+- Checks are run with `uv run python -m oliveoil.checks [audit|mirror|all]`.

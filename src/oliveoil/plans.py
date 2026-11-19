@@ -2,7 +2,7 @@
 
     world      D1/D2: every reporter, partner = World, 2012-2025, classic            (56 calls)
     bilateral  D1/D2: every reporter, all partners, 2023, classic                    (4 calls)
-    audit      D6: full breakdown, all reporters, never fed into the fact table      (9 calls)
+    audit      D6: plus = full breakdown (the API value is plus, amended), all reporters, not in the fact table (9 calls)
 
 One call per (hs level, flow, year). HS4 uses the two headings, HS6 uses the union of both vintages (D3).
 """
@@ -25,7 +25,7 @@ PERIODS_PER_CALL = 1
 @dataclass(frozen=True)
 class Job:
     """One planned API call."""
-    mode: str                      # classic | full  (breakdownMode, D6)
+    mode: str                      # classic | plus  (breakdownMode, D6; plus = full breakdown)
     level: str                     # world | bilateral
     hs: str                        # hs4 | hs6
     flow: str                      # X | M
@@ -67,9 +67,9 @@ def bilateral_plan() -> list[Job]:
 
 
 def audit_plan() -> list[Job]:
-    """D6: full breakdown. World 2023 and 2015, both flows, HS4 and HS6, plus bilateral 2023 exports at HS4."""
-    world = _jobs("full", "world", [2015, 2023], FLOWS, ["hs4", "hs6"])
-    bilateral = _jobs("full", "bilateral", [2023], ["X"], ["hs4"])
+    """D6: plus = full breakdown (D6; the API value is plus, amended). World 2023 and 2015, both flows, HS4 and HS6, plus bilateral 2023 exports at HS4."""
+    world = _jobs("plus", "world", [2015, 2023], FLOWS, ["hs4", "hs6"])
+    bilateral = _jobs("plus", "bilateral", [2023], ["X"], ["hs4"])
     return world + bilateral
 
 

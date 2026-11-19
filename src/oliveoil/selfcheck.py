@@ -18,7 +18,7 @@ from . import landing
 from .allowlist import AllowlistError, chunk_periods, rows_not_clean_total, validate_request
 from .client import CallResult, ComtradeClient, FatalApiError
 from .plans import PLANS, Job, canary_job
-from .pull import run_with, validate_plan
+from .pull import planned_folder, run_with, validate_plan
 
 GOOD = {"period": "2023", "cmdCode": "1509,1510", "flowCode": "X", "breakdownMode": "classic",
         "maxRecords": 100000, "partnerCode": 0}
@@ -40,6 +40,8 @@ def check_allowlist() -> None:
     must_fail({**GOOD, "period": ",".join(str(y) for y in range(2012, 2025))})    # 13 periods
     must_fail({**GOOD, "cmdCode": "1509,150999"})              # API would silently drop 150999
     must_fail({**GOOD, "breakdownMode": "complete"})
+    must_fail({**GOOD, "breakdownMode": "full"})               # the API rejects "full" with HTTP 400; its value is "plus"
+    validate_request({**GOOD, "breakdownMode": "plus"})        # plus = full breakdown (D6; the API value is plus, amended)
     must_fail({k: v for k, v in GOOD.items() if k != "maxRecords"})   # cap check needs an explicit maxRecords
     must_fail({**GOOD, "reporterCode": "380"})                 # no reference list given
     must_fail({**GOOD, "reporterCode": "380,99999"}, {380, 724})   # unknown reporter inside a list
@@ -51,6 +53,8 @@ def check_allowlist() -> None:
     for name, make in PLANS.items():                           # every real plan passes its own allowlist
         validate_plan([canary_job()] + make(), None)
     assert [len(make()) for make in PLANS.values()] == [56, 4, 9]
+    assert {job.mode for job in PLANS["audit"]()} == {"plus"}        # the audit sends plus, and says so in the folder
+    assert all("/mode=plus/" in "/" + planned_folder(job) for job in PLANS["audit"]())
 
     # Review fix 4: classic clean-total check. Text comparison, and a missing field is a violation.
     clean = {"customsCode": "C00", "motCode": 0, "partner2Code": 0}

@@ -25,7 +25,7 @@ ALLOWED_PARAMS = {
 FLOWS = {"X", "M"}                      # D7: re-exports (RX, RM) are skipped for now
 PERIODS = set(range(2012, 2026))        # D1: 2012 to 2025
 MAX_PERIODS_PER_REQUEST = 12            # D9: the API rejects longer period lists
-BREAKDOWN_MODES = {"classic", "full"}   # D6
+BREAKDOWN_MODES = {"classic", "plus"}   # D6. plus = full breakdown (D6; the API value is plus, amended)
 MAX_RECORDS = 100_000                   # API cap with a subscription key (D1)
 
 # HS codes, per vintage (D3). Requests list the union, because each reporter reports in its own vintage and the

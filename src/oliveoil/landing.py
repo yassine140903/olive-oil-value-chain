@@ -3,7 +3,7 @@
     data/raw/comtrade/run=<UTC timestamp>/
         _manifest.jsonl    one line per call (failures included), see `RunWriter.log_call`
         _SUCCESS           written last: the run finished its planned calls (D5.7)
-        mode=classic|full/level=world|bilateral/hs=hs4|hs6/flow=X|M/period=YYYY/chunk=NN/response.json.gz
+        mode=classic|plus/level=world|bilateral/hs=hs4|hs6/flow=X|M/period=YYYY/chunk=NN/response.json.gz
 
 Raw is immutable: a file is written under a temp name, renamed when complete, and never overwritten.
 The response is stored exactly as received, so nothing here changes a value.
