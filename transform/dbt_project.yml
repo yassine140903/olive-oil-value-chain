@@ -1,0 +1,42 @@
+name: oliveoil_transform
+version: "0.1.0"
+config-version: 2
+profile: oliveoil
+
+flags:
+  send_anonymous_usage_stats: false
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+
+# Paths are relative to the directory dbt is started from (the repo root: see transform/README.md).
+vars:
+  raw_root: data/raw          # raw landing zone (D4); read-only
+  marts_root: data/marts      # Parquet export for Power BI
+  # Fact year windows (D15), used by the fact models and by the tests that check them: change them here only.
+  world_year_start: 2012
+  world_year_end: 2025
+  bilateral_year_start: 2023
+  bilateral_year_end: 2023
+
+models:
+  oliveoil_transform:
+    staging:
+      +materialized: table
+    intermediate:
+      +materialized: table
+    marts:
+      +materialized: table
+
+seeds:
+  oliveoil_transform:
+    commodity_map:
+      +column_types:
+        commodity_code: varchar
+        heading: varchar
+        is_hs4_remainder: boolean
+    country_extras:
+      +column_types:
+        iso3: varchar

@@ -1,0 +1,98 @@
+version: 2
+
+models:
+  - name: fact_trade_world
+    description: "D15: grain (reporter_code, commodity_code, flow_code, year), years from the world_year_* vars (2012-2025). HS6 lines plus the HS4 remainder line (D16). No unit value: it is a DAX measure (D17)."
+    data_tests:
+      - unique_combination: {arguments: {columns: [reporter_code, commodity_code, flow_code, year]}}
+    columns:
+      - name: reporter_code
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}
+      - name: commodity_code
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_commodity'), field: commodity_code}}
+      - name: flow_code
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['X', 'M']}}
+          - relationships: {arguments: {to: ref('dim_flow'), field: flow_code}}
+      - name: year
+        data_tests:
+          - not_null
+          - year_in_window: {arguments: {window: world}}
+      - name: value_usd
+        data_tests: [not_null]
+      - name: net_weight_kg
+        description: Null when the weight is missing, and on remainder lines that sit beside HS6 lines of the same key (a remainder without any HS6 line carries the HS4 weight, D9).
+      - name: weight_status
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['reported', 'estimated', 'missing']}}
+      - name: is_hs4_remainder
+        data_tests: [not_null]
+
+  - name: fact_trade_bilateral
+    description: "D15: grain (reporter_code, partner_code, commodity_code, flow_code, year), years from the bilateral_year_* vars (2023). partner_code 0 (World) rows are kept: Power Query drops them (D17)."
+    data_tests:
+      - unique_combination: {arguments: {columns: [reporter_code, partner_code, commodity_code, flow_code, year]}}
+    columns:
+      - name: reporter_code
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}
+      - name: partner_code
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}
+      - name: commodity_code
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_commodity'), field: commodity_code}}
+      - name: flow_code
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['X', 'M']}}
+          - relationships: {arguments: {to: ref('dim_flow'), field: flow_code}}
+      - name: year
+        data_tests:
+          - not_null
+          - year_in_window: {arguments: {window: bilateral}}
+      - name: value_usd
+        data_tests: [not_null]
+      - name: net_weight_kg
+        description: Null when the weight is missing, and on remainder lines that sit beside HS6 lines of the same key (a remainder without any HS6 line carries the HS4 weight, D9).
+      - name: weight_status
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['reported', 'estimated', 'missing']}}
+      - name: is_hs4_remainder
+        data_tests: [not_null]
+
+  - name: dim_country
+    description: One row per known country code (Reporters.json plus the country_extras seed), not only the codes used in the facts.
+    columns:
+      - name: code
+        data_tests: [not_null, unique]
+      - name: name
+        description: Reference name as-is (Reporters.json, else the country_extras seed). The relationships tests on the facts fail for a code in neither.
+        data_tests: [not_null]
+
+  - name: dim_commodity
+    columns:
+      - name: commodity_code
+        data_tests: [not_null, unique]
+      - name: heading
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['1509', '1510']}}
+      - name: grade_group
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['virgin', 'other / refined', 'pomace', 'not split by grade']}}
+  - name: dim_flow
+    columns:
+      - name: flow_code
+        data_tests: [not_null, unique]

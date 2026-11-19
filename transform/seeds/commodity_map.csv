@@ -1,0 +1,11 @@
+commodity_code,heading,grade_group,grade,hs6_description,is_hs4_remainder
+150910,1509,virgin,virgin incl. extra virgin (pre-2022),"Olive oil, virgin (all HS vintages before 2022: extra virgin and virgin not separated)",false
+150920,1509,virgin,extra virgin,"Olive oil, extra virgin (HS 2022)",false
+150930,1509,virgin,virgin,"Olive oil, virgin (HS 2022)",false
+150940,1509,virgin,lampante / other virgin,"Olive oil, other virgin (HS 2022; includes lampante)",false
+150990,1509,other / refined,refined / other,"Olive oil, other: refined and blends (both HS vintages)",false
+151000,1510,pomace,pomace / other (pre-2022),"Other oils and their fractions obtained solely from olives, incl. olive pomace oil and blends with oils of 1509 (HS before 2022)",false
+151010,1510,pomace,crude pomace,"Crude olive pomace oil (HS 2022)",false
+151090,1510,pomace,refined pomace / other,"Other (HS 2022): refined olive pomace oil, blends and other oils of heading 1510",false
+1509R,1509,not split by grade,not split by grade,"HS 1509 value not reported at HS6: heading value minus the sum of its HS6 lines (D16)",true
+1510R,1510,not split by grade,not split by grade,"HS 1510 value not reported at HS6: heading value minus the sum of its HS6 lines (D16)",true

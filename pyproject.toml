@@ -7,6 +7,7 @@ dependencies = [
     "httpx",
     "duckdb",
     "python-dotenv",
+    "dbt-duckdb>=1.11.1",
 ]
 
 [build-system]

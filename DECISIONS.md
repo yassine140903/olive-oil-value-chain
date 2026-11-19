@@ -688,3 +688,35 @@ cleaning work that a viewer can follow; DAX keeps non-additive ratios where they
 - No EU-bloc reporter (code 97) is in the world-level raw data, so EU double counting does not arise on the Comtrade
   side; it remains a concern for IOC data (brief §10.4, M5).
 - Each item here is a paragraph for the 5-page doc's layer-boundary section.
+
+---
+
+## D18 — M2 build hardening after code review (decided 2026-11-19)
+
+**Context.** A code review of the M2 dbt project found that dbt was weaker than the M1 code at refusing bad raw data,
+plus smaller issues. All were fixed; the marts did not change (same row counts, same Tunisia and mirror figures).
+
+**Decisions.**
+- **One build entry point:** `uv run python -m oliveoil.build`. Before dbt runs it (1) verifies every manifest (file
+  exists, data hash and row count match: the same check as M1, D5.7), (2) checks that all 60 planned classic requests
+  of the world and bilateral plans have a good file, (3) creates `data/marts/`. Any failure stops the build before dbt
+  reads a file. A dbt test also fails if a classic request in any manifest has no chosen file.
+  Reasoning: a failed or never-pulled HS6 slice would otherwise turn into a full-value "not split by grade" line
+  (D16) and pass every test, because totals still reconcile. Both failure modes were shown on a scratch copy.
+- **Amends D16.** When a reporter-flow-year has HS4 but no HS6 lines at all, the remainder line is the whole heading
+  total, so it carries the HS4 weight and weight status. When HS6 lines exist, the remainder keeps weight null.
+  Today no HS4-only case has a weight (0 of 48 world, 0 of 95 bilateral), so no number changes.
+- **`dim_country` is built from all known codes** (reference list plus seed, 269 rows), not from the codes the facts
+  use, so the fact-to-country relationship tests can fail. World has no iso3 (it is not an ISO 3166 code).
+- **HS 2022 1510 labels corrected:** 151010 crude olive pomace oil; 151090 other (refined pomace, blends, other oils of
+  1510).
+- **Year windows are dbt vars** shared by the fact models and their tests.
+- Raw readers parse only the chosen files, not every run.
+
+**Correction to D13 / D3.** The "77 importers" of Tunisian HS 1509 in 2023 include Tunisia itself (it reports imports
+from partner 788, with almost no value). Excluding self-trade gives **76 importers**, same 954.66M USD. Self-trade
+must be excluded in the mirror measures (Power Query or DAX).
+
+**Open item (not decided).** In 39 world and 73 bilateral cases the HS4 weight is above the HS6 weight sum while
+values match (e.g. Spain exports 2014: 1,126M kg vs 887M kg). Left as is: the M1 gate measured coverage at HS6 (D9),
+so these years were already counted as partial, and unit value uses only rows with weight. Reported as dbt warnings.

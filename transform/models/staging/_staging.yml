@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: stg_comtrade_ok_files
+    description: Newest good raw file per request key (port of ok_files in sql/profile/00_setup.sql).
+    columns:
+      - name: file_key
+        data_tests: [not_null, unique]
+      - name: request_key
+        data_tests: [not_null, unique]
+
+  - name: stg_comtrade_world
+    description: Classic world clean-total rows, HS4 and HS6, value and weight (D9).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [reporter_code, partner_code, flow_code, year, cmd_code]
+    columns: &stg_columns
+      - name: reporter_code
+        data_tests: [not_null]
+      - name: partner_code
+        data_tests: [not_null]
+      - name: flow_code
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['X', 'M']}}
+      - name: year
+        data_tests: [not_null]
+      - name: hs_level
+        data_tests:
+          - accepted_values: {arguments: {values: ['hs4', 'hs6']}}
+      - name: cmd_code
+        data_tests: [not_null]
+      - name: value_usd
+        data_tests: [not_null]
+      - name: weight_status
+        data_tests:
+          - accepted_values: {arguments: {values: ['reported', 'estimated', 'missing']}}
+  - name: stg_comtrade_bilateral
+    description: Classic bilateral clean-total rows, HS4 and HS6, value and weight (D9).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [reporter_code, partner_code, flow_code, year, cmd_code]
+    columns: *stg_columns
+
+  - name: stg_reference_reporters
+    columns:
+      - name: code
+        data_tests: [not_null, unique]

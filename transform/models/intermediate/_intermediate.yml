@@ -1,0 +1,18 @@
+version: 2
+
+# D16 reconciliation cases. Warn severity: the cases are reported, not blocking. Each test returns one row per case.
+models:
+  - name: int_trade_world_hs4_recon
+    description: HS4 value/weight against the HS6 sum per reporter-flow-year-heading, world level.
+    data_tests:
+      - unique_combination: {arguments: {columns: [reporter_code, flow_code, year, heading]}}
+      - hs4_hs6_issue: {arguments: {kind: hs6_without_hs4}, config: {severity: warn}}
+      - hs4_hs6_issue: {arguments: {kind: hs6_exceeds_hs4}, config: {severity: warn}}
+      - hs4_hs6_issue: {arguments: {kind: hs4_weight_above_hs6}, config: {severity: warn}}
+  - name: int_trade_bilateral_hs4_recon
+    description: HS4 value/weight against the HS6 sum per reporter-partner-flow-year-heading, bilateral level.
+    data_tests:
+      - unique_combination: {arguments: {columns: [reporter_code, partner_code, flow_code, year, heading]}}
+      - hs4_hs6_issue: {arguments: {kind: hs6_without_hs4}, config: {severity: warn}}
+      - hs4_hs6_issue: {arguments: {kind: hs6_exceeds_hs4}, config: {severity: warn}}
+      - hs4_hs6_issue: {arguments: {kind: hs4_weight_above_hs6}, config: {severity: warn}}
