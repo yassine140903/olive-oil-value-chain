@@ -720,3 +720,91 @@ must be excluded in the mirror measures (Power Query or DAX).
 **Open item (not decided).** In 39 world and 73 bilateral cases the HS4 weight is above the HS6 weight sum while
 values match (e.g. Spain exports 2014: 1,126M kg vs 887M kg). Left as is: the M1 gate measured coverage at HS6 (D9),
 so these years were already counted as partial, and unit value uses only rows with weight. Reported as dbt warnings.
+
+---
+
+## D19 — World unit value and coverage; amends D9 (decided 2026-11-19)
+
+**Context.** D9 classes each reporter x year x flow as reported, estimated, missing or no data. A world total is never
+fully covered (2023 exports: 11.7% of world value has no weight), so "partial coverage shows blank" would blank the
+world unit value in every year. D9 also keeps estimated weights "out of the headline".
+
+**Decision.**
+- **The D9 class is computed in DAX, per reporter-year-flow, on the fly** from the fact rows (coverage on HS6 rows,
+  the remainder line counts as value without weight, estimated-line share, remainder share within 0.5%). No new table.
+- **World (or any multi-country) unit value** = value of weighted rows / weight, summed only over reporter-years in
+  class reported or estimated. It is always shown next to a **coverage card**: share of the value in view that is
+  reported, estimated, missing.
+- **Amends D9:** "kept out of the headline" means the D8 Tunisia-vs-hubs ratio only. Estimated weights count in the
+  world unit value. Reason: excluding them drops 22% of world export value and Spain 2016-2017 (about 40% of world
+  exports), so the world unit value would move with the country mix, not with prices.
+
+**Consequences.**
+- A single country's unit value stays blank unless its class is reported or estimated (D9 unchanged there).
+- D18 note: a remainder line carrying HS4 weight (HS4 only, no HS6) would count as covered here, while the M1 gate
+  counted it as missing. 0 such cases today; revisit if one appears.
+
+---
+
+## D20 — Page 1 v1 scope (decided 2026-11-19)
+
+**Context.** The brief's page 1 opens on production concentration, which needs IOC data (M5). M3 must ship now.
+
+**Decision.**
+- **Trade-only page 1:** world export value and volume 2012-2025, world unit value with its coverage card (D19), top
+  exporters' share of world exports, a 2023 map. Production is added at M5, purely additive.
+- **Exports (FOB) for world totals**, not imports (CIF): the two never match, and the IOC reconciliation uses X (D7).
+- **Map:** a built-in filled map of 2023 export value by country, plus a "top 20 bilateral flows" bar or matrix that
+  carries the page alone if map visuals are blocked. No custom visuals (risk on the examiner's machine).
+- **HS 1509 only** on the page, filtered on `dim_commodity.heading` so the "not split" line is included (D12, D16).
+- **2025 is shown but greyed and footnoted as incomplete.** Year-on-year growth into 2025 (and generally) is computed
+  **like-for-like**: only reporters with value in both years. Reason: 98 reporters in 2025 vs 119 in 2023 would
+  otherwise show as a collapse that is partly missing reports.
+- **Nominal USD**, no deflation; the doc says so.
+
+---
+
+## D21 — Power Query work in M3; order of the total check (decided 2026-11-19)
+
+**Decision (Power Query, per D17).**
+- Load the Parquet marts through a `DataFolder` parameter, so the file refreshes on another machine.
+- Bilateral: first a **total check** query (partner = World rows vs the sum over partners, per reporter-flow, including
+  self-trade), loaded as a small QA table; **then** drop partner = World rows; **then** drop self-trade
+  (reporter = partner, D18). Running the check before the self-trade filter keeps it exact.
+- Year table built in Power Query, 2012-2025, with `is_incomplete` (2025).
+- Country display labels (e.g. 490 → Taiwan; long Comtrade names shortened), falling back to the reference name.
+- `is_eu` flag from a hand list of the 27 member states (Comtrade codes, e.g. France 251).
+- **Role-playing partner dimension:** `dim_partner` as a Power Query reference of `dim_country`, so the bilateral fact
+  can show exporter and destination names side by side (Power BI allows one active relationship per table pair).
+  This adds a table to the Power BI model only; the dbt model is unchanged.
+- Deferred to M4: region grouping, `is_bulk_origin`.
+
+---
+
+## D22 — How M3 is built (decided 2026-11-19)
+
+**Decision.** The user builds the `.pbix` in Power BI Desktop. Power Query M and DAX are drafted as text files under
+`powerbi/` (versioned), with a step-by-step build guide and expected values computed independently in DuckDB from the
+marts, so each visual can be checked against a number. The `.pbix` stays out of git (D10).
+
+---
+
+## D23 — World volume is an implied volume (decided 2026-11-21)
+
+**Context.** Page 1's value and volume chart first plotted the plain sum of the weights that exist. It dips whenever a
+large exporter has no usable weight: 2012 shows 1,076 kt against 1,665 kt in 2013, and 2025 comes out heavier than
+2024 although value fell. A reader would take that as a data error or a real market move.
+
+**Options.** A: plain weight sum with a caption. B: weight of reporter-years with usable weight only (understates
+every year by the missing share). C: implied volume = world export value / world unit value (D19).
+
+**Decision: C.** The volume line is `Implied volume` = all export value in view, priced at the D19 unit value of the
+reporter-years with usable weight, and is labelled an estimate. The plain weight sum stays available in the tooltip.
+
+**Reasoning.** It is consistent with D19 (one price, one coverage rule), it does not move with which countries
+happen to report weight, and it is the same logic as the Tunisia 2023 mirror estimate (D3, D13), so it is defended
+the same way. It assumes the unweighted value trades at the same average price as the weighted value (`[Guessing]`
+where coverage is low).
+
+**Consequences.** In years with a large missing share (2012, 2014, 2019, 2025) the implied volume rests on the
+price of a narrower set of countries; the coverage card shows how narrow. 2025 stays greyed (D20).

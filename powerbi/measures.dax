@@ -1,0 +1,342 @@
+// =====================================================================================================================
+// measures.dax: all DAX measures of the Power BI model, page 1 (M3).
+// How to use: in Power BI Desktop select the table _Measures (Data pane), Home > New measure, and paste ONE block at a
+// time (the block starts at the measure name and ends before the next "// ---" line; the comment lines can go along).
+// Names of tables/columns are the ones loaded by powerbi/queries/*.pq. Decisions: D9, D14, D16, D19, D20, D21.
+//
+// Assumptions of the page (see BUILD_GUIDE.md):
+//   * page filters: dim_commodity[heading] = "1509" (D12/D20) and dim_flow[flow_code] = "X" (exports, FOB).
+//     The measures work with those filters ON; without the flow filter exports and imports would be mixed in one sum.
+//   * measures never store a ratio in a column; every ratio is recomputed in the filter context (DIVIDE).
+//   * net_weight_kg is null (never 0) where there is no weight, so SUM stays BLANK instead of 0.
+// =====================================================================================================================
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 1. BASE MEASURES (world fact)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Total trade value in USD (nominal), all lines in the filter context (HS6 lines plus the "not split" remainder line).
+// Format: custom  $#,0.0,,"M"   (or Currency, display units Millions).
+Value USD =
+SUM ( fact_trade_world[value_usd] )
+
+// Total net weight in kg of the lines that HAVE a weight. BLANK when none does. It understates the real volume
+// wherever weight is missing: read it next to the coverage measures (section 3).
+// NOT FOR THE VOLUME CHART: as a plain sum it dips whenever a big exporter has no usable weight (World 2012, 2019, 2023) and can
+// rise when value falls (2025). The world volume line uses [Implied volume kg] (section 4). Keep this one for the tooltip,
+// for [World unit value] and for single-country views.
+Weight kg =
+SUM ( fact_trade_world[net_weight_kg] )
+
+// Same in thousand tonnes, for axis labels (1 kt = 1,000,000 kg). Format: #,0
+Weight kt =
+DIVIDE ( [Weight kg], 1000000 )
+
+// Value of the lines that carry a weight (the numerator of any unit value; D16: the remainder line has no weight).
+Value with weight USD =
+CALCULATE ( [Value USD], fact_trade_world[net_weight_kg] > 0 )
+
+// How many reporters have a positive value in the context (used by the footnote about the incomplete year).
+Reporters reporting =
+COUNTROWS ( FILTER ( VALUES ( fact_trade_world[reporter_code] ), [Value USD] > 0 ) )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 2. D9 WEIGHT CLASS per reporter x year x flow, computed on the fly (D19). No stored column, no extra table.
+// ---------------------------------------------------------------------------------------------------------------------
+// Definition (D9 as amended by D12/D19), on the HS lines of the heading in the filter context (page filter: 1509):
+//   coverage          = value of lines with weight / value of all lines. The remainder line ("not split by grade",
+//                       value without weight, D16) is part of "all lines", so it lowers coverage.
+//   remainder share   = value of the remainder line / value of all lines  (= the HS4 vs HS6 gap of D9, which D16 turned into a line)
+//   estimated line    = a line whose weight_status is "estimated"
+//   class "missing"   : coverage < 99%  OR  remainder share > 0.5%
+//   class "estimated" : not missing, but at least one single estimated line carries more than 10% of the value
+//   class "reported"  : everything else
+//   class "no data"   : no line at all (never counted as 0% coverage)
+// Interpretation: D9 says "no estimated line carries more than 10% of value". It is read per LINE (the largest single
+// estimated line), as in the M1 profile (sql/profile/10_coverage.sql), not as the sum of all estimated lines.
+// The class is decided at heading level: grade slicers and filters on dim_commodity are cleared for the class (ALL on the
+// table) and only the heading filter is put back, so the same reporter-year gets the same class whatever grade is shown.
+
+// INTERNAL (hide it): class of ONE reporter-year-flow. It must be called with reporter, year and flow pinned by the
+// filter context or by a context transition (ADDCOLUMNS over SUMMARIZE below). Never put it in a visual directly.
+_Class key =
+VAR HeadingsInView = VALUES ( dim_commodity[heading] )
+VAR Lines =
+    CALCULATETABLE ( fact_trade_world, ALL ( dim_commodity ), HeadingsInView )
+VAR NLines = COUNTROWS ( Lines )
+VAR TotalValue = SUMX ( Lines, fact_trade_world[value_usd] )
+VAR WeightedValue =
+    SUMX ( FILTER ( Lines, fact_trade_world[net_weight_kg] > 0 ), fact_trade_world[value_usd] )
+VAR RemainderValue =
+    SUMX ( FILTER ( Lines, fact_trade_world[is_hs4_remainder] = TRUE () ), fact_trade_world[value_usd] )
+VAR BiggestEstimatedLine =
+    MAXX (
+        FILTER ( Lines, fact_trade_world[weight_status] = "estimated" && fact_trade_world[net_weight_kg] > 0 ),
+        fact_trade_world[value_usd]
+    )
+// Thresholds of D9 (change them here only):
+VAR MinCoverage = 0.99
+VAR MaxRemainderShare = 0.005
+VAR MaxEstimatedLineShare = 0.10
+VAR Coverage = DIVIDE ( WeightedValue, TotalValue, 0 )
+VAR RemainderShare = DIVIDE ( RemainderValue, TotalValue, 0 )
+VAR EstimatedLineShare = DIVIDE ( BiggestEstimatedLine, TotalValue, 0 )
+RETURN
+    SWITCH (
+        TRUE (),
+        NLines = 0, "no data",
+        Coverage < MinCoverage || RemainderShare > MaxRemainderShare, "missing",
+        EstimatedLineShare > MaxEstimatedLineShare, "estimated",
+        "reported"
+    )
+
+// PUBLIC: class label for a matrix / table / tooltip. One class if every reporter-year-flow in the context has the same;
+// otherwise the classes found, e.g. "estimated, reported" (a total row). Use it with reporter on rows and year on columns
+// to see the class matrix.
+Weight class =
+VAR Keys =
+    ADDCOLUMNS (
+        SUMMARIZE ( fact_trade_world, fact_trade_world[reporter_code], fact_trade_world[year], fact_trade_world[flow_code] ),
+        "kClass", [_Class key]
+    )
+VAR DistinctClasses = DISTINCT ( SELECTCOLUMNS ( Keys, "c", [kClass] ) )
+RETURN
+    IF ( COUNTROWS ( Keys ) = 0, "no data", CONCATENATEX ( DistinctClasses, [c], ", ", [c], ASC ) )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 3. COVERAGE SHARES (the "coverage card", D19): share of the value in view by weight class
+// ---------------------------------------------------------------------------------------------------------------------
+// Each reporter-year-flow in view is classed (section 2); its WHOLE value goes to its class (Tunisia 2023 is 100% "missing",
+// although 36% of its value has a weight). The three shares add up to 100% of [Value USD].
+
+Value reported USD =
+SUMX (
+    FILTER (
+        ADDCOLUMNS (
+            SUMMARIZE ( fact_trade_world, fact_trade_world[reporter_code], fact_trade_world[year], fact_trade_world[flow_code] ),
+            "kClass", [_Class key], "kValue", [Value USD]
+        ),
+        [kClass] = "reported"
+    ),
+    [kValue]
+)
+
+Value estimated USD =
+SUMX (
+    FILTER (
+        ADDCOLUMNS (
+            SUMMARIZE ( fact_trade_world, fact_trade_world[reporter_code], fact_trade_world[year], fact_trade_world[flow_code] ),
+            "kClass", [_Class key], "kValue", [Value USD]
+        ),
+        [kClass] = "estimated"
+    ),
+    [kValue]
+)
+
+Value missing weight USD =
+SUMX (
+    FILTER (
+        ADDCOLUMNS (
+            SUMMARIZE ( fact_trade_world, fact_trade_world[reporter_code], fact_trade_world[year], fact_trade_world[flow_code] ),
+            "kClass", [_Class key], "kValue", [Value USD]
+        ),
+        [kClass] = "missing"
+    ),
+    [kValue]
+)
+
+// Format: 0.0%
+Coverage reported % =
+DIVIDE ( [Value reported USD], [Value USD] )
+
+Coverage estimated % =
+DIVIDE ( [Value estimated USD], [Value USD] )
+
+Coverage missing % =
+DIVIDE ( [Value missing weight USD], [Value USD] )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 4. UNIT VALUE (non-additive ratio, D17/D19)
+// ---------------------------------------------------------------------------------------------------------------------
+// World (or any multi-country) unit value in USD per kg = value of the weighted lines / weight, summed ONLY over the
+// reporter-years whose class is "reported" or "estimated" (D19). Reporter-years in class "missing" are left out of numerator
+// AND denominator, so a reporter with partial weight never distorts the ratio (Tunisia 2023 is out).
+// Single-country context: the same formula gives BLANK unless that reporter-year is reported or estimated (D9 unchanged).
+// A unit value is never summed: every cell recomputes it. Format: 0.00
+World unit value =
+VAR Keys =
+    ADDCOLUMNS (
+        SUMMARIZE ( fact_trade_world, fact_trade_world[reporter_code], fact_trade_world[year], fact_trade_world[flow_code] ),
+        "kClass", [_Class key],
+        "kWeightedValue", [Value with weight USD],
+        "kWeight", [Weight kg]
+    )
+VAR Usable =
+    FILTER ( Keys, [kClass] = "reported" || [kClass] = "estimated" )
+RETURN
+    DIVIDE ( SUMX ( Usable, [kWeightedValue] ), SUMX ( Usable, [kWeight] ) )
+
+// The two series of the unit value line chart: complete years joined by a line, the incomplete year (2025) as a lone grey marker.
+World unit value (complete years) =
+IF ( NOT SELECTEDVALUE ( dim_year[is_incomplete], FALSE () ), [World unit value] )
+
+World unit value (incomplete year) =
+IF ( SELECTEDVALUE ( dim_year[is_incomplete], FALSE () ), [World unit value] )
+
+// IMPLIED VOLUME (estimate) = all value in view / world unit value. It prices the WHOLE export value (including the reporter-years
+// whose weight is missing) at the D19 unit value, which is built only from reporter-years with usable weight (class reported or
+// estimated). So it answers "how many kg would this value be, at the price of the countries that report weight", and it does not dip
+// when a big exporter has no weight. It is an estimate, not a measured volume: always label it "implied volume (estimate)" and show
+// [Coverage missing %] next to it. BLANK when [World unit value] is BLANK (no usable weight in the context, so no price to apply).
+// Single-country context: equals that reporter's own weight when its class is reported or estimated, and BLANK when it is missing.
+// Format: #,0 with display units Millions (kg in millions = thousand tonnes), or use [Implied volume kt] below.
+Implied volume kg =
+DIVIDE ( [Value USD], [World unit value] )
+
+// Same in thousand tonnes (1 kt = 1,000,000 kg), for the axis of V1 (no display units needed; same idea as [Weight kt]). Format: #,0
+Implied volume kt =
+DIVIDE ( [Implied volume kg], 1000000 )
+
+// Hex colour for conditional formatting of the columns ("Format by: Field value"): the incomplete year is grey (D20).
+Column colour (grey if year incomplete) =
+IF ( SELECTEDVALUE ( dim_year[is_incomplete], FALSE () ), "#BDBDBD", "#4C6B3A" )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 5. GROWTH AND AVERAGE (D14, D20)
+// ---------------------------------------------------------------------------------------------------------------------
+// Year-on-year growth of value, LIKE-FOR-LIKE (D20): only reporters with value in BOTH the selected year and the year before.
+// Needs exactly one year in the filter context (year slicer, or year on the axis); BLANK otherwise.
+// REMOVEFILTERS ( dim_year ) is needed because the slicer and the axis use dim_year[year_label], a different column of the same table:
+// overriding only [year] would leave the [year_label] filter in place and return nothing.
+// Why: 98 reporters in 2025 against 116 in 2024 would show a collapse that is partly missing reports.
+// Format: 0.0%
+Value YoY % (like-for-like) =
+VAR Y = SELECTEDVALUE ( dim_year[year] )
+VAR ReportersThisYear =
+    CALCULATETABLE ( FILTER ( VALUES ( fact_trade_world[reporter_code] ), [Value USD] > 0 ), REMOVEFILTERS ( dim_year ), dim_year[year] = Y )
+VAR ReportersLastYear =
+    CALCULATETABLE ( FILTER ( VALUES ( fact_trade_world[reporter_code] ), [Value USD] > 0 ), REMOVEFILTERS ( dim_year ), dim_year[year] = Y - 1 )
+VAR ReportersInBothYears = INTERSECT ( ReportersThisYear, ReportersLastYear )
+VAR ValueThisYear = CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), dim_year[year] = Y, ReportersInBothYears )
+VAR ValueLastYear = CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), dim_year[year] = Y - 1, ReportersInBothYears )
+RETURN
+    IF ( NOT ISBLANK ( Y ), DIVIDE ( ValueThisYear - ValueLastYear, ValueLastYear ) )
+
+// The plain growth, all reporters of each year, kept only to show the difference on a tooltip or in the doc.
+Value YoY % (all reporters) =
+VAR Y = SELECTEDVALUE ( dim_year[year] )
+VAR ValueThisYear = CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), dim_year[year] = Y )
+VAR ValueLastYear = CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), dim_year[year] = Y - 1 )
+RETURN
+    IF ( NOT ISBLANK ( Y ), DIVIDE ( ValueThisYear - ValueLastYear, ValueLastYear ) )
+
+// Reporters present in both years (for the tooltip "growth based on N reporters").
+Reporters in both years =
+VAR Y = SELECTEDVALUE ( dim_year[year] )
+VAR ReportersThisYear =
+    CALCULATETABLE ( FILTER ( VALUES ( fact_trade_world[reporter_code] ), [Value USD] > 0 ), REMOVEFILTERS ( dim_year ), dim_year[year] = Y )
+VAR ReportersLastYear =
+    CALCULATETABLE ( FILTER ( VALUES ( fact_trade_world[reporter_code] ), [Value USD] > 0 ), REMOVEFILTERS ( dim_year ), dim_year[year] = Y - 1 )
+RETURN
+    IF ( NOT ISBLANK ( Y ), COUNTROWS ( INTERSECT ( ReportersThisYear, ReportersLastYear ) ) )
+
+// Trailing 3-year average of value (the year selected and the two before it). BLANK unless all three years have value.
+// (The window includes the incomplete 2025 when 2025 is selected.) Format like Value USD.
+Value 3y avg =
+VAR Y = SELECTEDVALUE ( dim_year[year] )
+VAR YearsInWindow = FILTER ( ALL ( dim_year[year] ), dim_year[year] >= Y - 2 && dim_year[year] <= Y )
+VAR ValuesInWindow =
+    ADDCOLUMNS (
+        YearsInWindow,
+        "kValue",
+            VAR ThisYear = dim_year[year]
+            RETURN CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), dim_year[year] = ThisYear )
+    )
+RETURN
+    IF ( NOT ISBLANK ( Y ) && COUNTROWS ( FILTER ( ValuesInWindow, [kValue] > 0 ) ) = 3, AVERAGEX ( ValuesInWindow, [kValue] ) )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 6. SHARES AND RANKS (world fact)
+// ---------------------------------------------------------------------------------------------------------------------
+// Share of world exports: the reporter's value over the value of ALL reporters in the same year / heading / flow.
+// ALL ( dim_country ) lifts every country filter, including the Top N filter of the bar chart, so the denominator stays the
+// true world total. Format: 0.0%
+Share of world exports =
+DIVIDE ( [Value USD], CALCULATE ( [Value USD], ALL ( dim_country ) ) )
+
+// Combined share of the 10 biggest exporters of the year in view (ties broken arbitrarily). Format: 0.0%
+Top 10 exporters share =
+VAR Top10 =
+    CALCULATETABLE ( TOPN ( 10, VALUES ( dim_country[code] ), [Value USD] ), ALL ( dim_country ) )
+RETURN
+    DIVIDE ( SUMX ( Top10, [Value USD] ), CALCULATE ( [Value USD], ALL ( dim_country ) ) )
+
+// Rank of a country among the countries shown (1 = biggest). Use with dim_country[display_label] on rows.
+Exporter rank =
+IF ( NOT ISBLANK ( [Value USD] ), RANKX ( ALLSELECTED ( dim_country[display_label] ), [Value USD], , DESC, SKIP ) )
+
+// Footnote text for the incomplete year, built from the data (no number typed by hand).
+Incomplete year footnote =
+VAR IncompleteYear = CALCULATE ( MAX ( dim_year[year] ), ALL ( dim_year ), dim_year[is_incomplete] = TRUE () )
+VAR ReportersNow = CALCULATE ( [Reporters reporting], ALL ( dim_year ), dim_year[year] = IncompleteYear )
+VAR ReportersBefore = CALCULATE ( [Reporters reporting], ALL ( dim_year ), dim_year[year] = IncompleteYear - 1 )
+RETURN
+    IF (
+        ISBLANK ( IncompleteYear ),
+        BLANK (),
+        "* " & IncompleteYear & " is incomplete: " & ReportersNow & " reporters so far against " & ReportersBefore & " in "
+            & ( IncompleteYear - 1 ) & ". Greyed out. Growth into " & IncompleteYear
+            & " compares only reporters present in both years."
+    )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 7. BILATERAL FACT (2023 only, after the World and self-trade drops in Power Query)
+// ---------------------------------------------------------------------------------------------------------------------
+Bilateral value USD =
+SUM ( fact_trade_bilateral[value_usd] )
+
+Bilateral weight kg =
+SUM ( fact_trade_bilateral[net_weight_kg] )
+
+// Rank of an exporter-destination pair among the pairs in view (1 = biggest flow). For "top 20 flows": put
+// dim_country[display_label] (exporter) and dim_partner[display_label] (destination) on the rows of a table and add a
+// visual filter "Bilateral flow rank is less than or equal to 20". The pair table is rebuilt from those two columns, so use them.
+Bilateral flow rank =
+VAR Pairs =
+    CALCULATETABLE (
+        SUMMARIZE ( fact_trade_bilateral, dim_country[display_label], dim_partner[display_label] ),
+        ALLSELECTED ( dim_country[display_label] ),
+        ALLSELECTED ( dim_partner[display_label] )
+    )
+RETURN
+    IF ( NOT ISBLANK ( [Bilateral value USD] ), RANKX ( Pairs, [Bilateral value USD], , DESC, SKIP ) )
+
+// Page-1 total check (D15/D17): bilateral value after the drops, over the world fact value of the same year(s).
+// About 100% when the partner = World rows were dropped; about 200% if that Power Query step was missed. Format: 0.0%
+Bilateral vs world total =
+VAR BilateralYears = VALUES ( fact_trade_bilateral[year] )
+VAR WorldValueSameYears = CALCULATE ( [Value USD], REMOVEFILTERS ( dim_year ), TREATAS ( BilateralYears, dim_year[year] ) )
+RETURN
+    DIVIDE ( [Bilateral value USD], WorldValueSameYears )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 8. QA TABLE check_bilateral_totals (D21)
+// ---------------------------------------------------------------------------------------------------------------------
+QA rows checked =
+COUNTROWS ( check_bilateral_totals )
+
+// Expected 0: every reporter-flow-heading has World row = sum of partners (within 1 USD).
+QA rows out of tolerance =
+COUNTROWS ( FILTER ( check_bilateral_totals, NOT check_bilateral_totals[is_consistent] ) )
+
+// Expected below 0.01 (floating-point rounding).
+QA max abs difference USD =
+MAX ( check_bilateral_totals[abs_difference_usd] )
