@@ -31,9 +31,11 @@ let
         Replacer.ReplaceValue,
         {"net_weight_kg"}
     ),
+    // Table.ReplaceValue with a function drops the column type to "any" (Power BI would load it as text): set it back to number.
+    RetypeWeightAsNumber = Table.TransformColumnTypes(MissingStatusWeightToNull, {{"net_weight_kg", type number}}),
 
-    AssertEveryRowHasValue = if List.NonNullCount(Table.Column(MissingStatusWeightToNull, "value_usd")) = Table.RowCount(MissingStatusWeightToNull)
-        then MissingStatusWeightToNull
+    AssertEveryRowHasValue = if List.NonNullCount(Table.Column(RetypeWeightAsNumber, "value_usd")) = Table.RowCount(RetypeWeightAsNumber)
+        then RetypeWeightAsNumber
         else error "stg_bilateral_all_rows: value_usd is null on at least one row",
 
     AssertGrainIsUnique = if Table.RowCount(Table.Distinct(AssertEveryRowHasValue, {"reporter_code", "partner_code", "commodity_code", "flow_code", "year"})) = Table.RowCount(AssertEveryRowHasValue)
