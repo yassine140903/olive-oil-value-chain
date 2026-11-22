@@ -343,3 +343,102 @@ Reporters per year with HS 1509 export value: the footnote about 2025.
 | 2023 | 119 |
 | 2024 | 116 |
 | 2025 | 98 |
+
+## page-2 helper tables (region map, trade roles, mirror unit value; no output)
+
+| Count |
+|---|
+| 1674 |
+
+# Expected values for page 2 (M4): where the money is captured
+
+Computed by the `p2_*` blocks of `powerbi/reference/expected.sql` from the marts and the D9 class table, without DAX. Region map and trade roles are copied from `powerbi/queries/dim_country.pq` (D24). Unit values in USD per kg; ratios are plain multiples (1.500 = 1.5 times); discounts and shares in %.
+
+## P2 price chart and discount: Tunisia, Italy, Spain export unit value (D8) and the Tunisia gap, 2012-2025
+
+Visuals: price chart (Tunisia, Italy, Spain export unit value), ratio chart and the discount card. `*_uv_per_kg` = [Tunisia export price], [Italy export price], [Spain export price]: the exporter's own unit value when its D9 class is reported, otherwise the 2023 mirror estimate (importers' reports, reported weights only), otherwise blank. Estimated-class years (Tunisia 2024) are left out (D19). `tunisia_source` = [Tunisia price source]. `italy_over_tunisia` / `spain_over_tunisia` = [Italy / Tunisia price ratio] / [Spain / Tunisia price ratio] (plain ratios, e.g. 1.670 = 1.67 times; D8 test: below about 1.5 in every year drops the 'large multiple' framing). `*_discount_*_pct` = [Tunisia discount vs Italy] / [Tunisia discount vs Spain] = 1 - Tunisia / hub. Border price gap, not margin.
+
+| year | tunisia_uv_per_kg (USD/kg) | italy_uv_per_kg (USD/kg) | spain_uv_per_kg (USD/kg) | tunisia_source | italy_class | spain_class | italy_over_tunisia | spain_over_tunisia | tunisia_discount_vs_italy_pct (%) | tunisia_discount_vs_spain_pct (%) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2012 | 2.45 | 4.09 |  | reported by the exporter | reported | missing | 1.668 |  | 40.06% |  |
+| 2013 | 3.34 | 4.99 | 3.76 | reported by the exporter | reported | reported | 1.494 | 1.125 | 33.08% | 11.14% |
+| 2014 | 3.06 | 4.59 |  | reported by the exporter | reported | missing | 1.498 |  | 33.26% |  |
+| 2015 | 3.29 | 4.98 | 3.88 | reported by the exporter | reported | reported | 1.513 | 1.181 | 33.92% | 15.32% |
+| 2016 | 3.73 | 4.79 |  | reported by the exporter | reported | estimated | 1.284 |  | 22.15% |  |
+| 2017 | 4.27 | 5.68 |  | reported by the exporter | reported | estimated | 1.330 |  | 24.82% |  |
+| 2018 | 3.67 | 5.57 | 3.99 | reported by the exporter | reported | reported | 1.518 | 1.087 | 34.13% | 7.98% |
+| 2019 | 2.85 | 4.88 |  | reported by the exporter | reported | missing | 1.710 |  | 41.50% |  |
+| 2020 | 2.19 | 4.32 | 2.87 | reported by the exporter | reported | reported | 1.978 | 1.312 | 49.45% | 23.75% |
+| 2021 | 3.27 | 5.14 | 3.65 | reported by the exporter | reported | reported | 1.572 | 1.116 | 36.37% | 10.38% |
+| 2022 | 3.85 | 5.36 | 4.04 | reported by the exporter | reported | reported | 1.393 | 1.052 | 28.20% | 4.92% |
+| 2023 | 5.95 | 7.77 | 6.57 | estimate: what importers paid (mirror) | reported | reported | 1.305 | 1.103 | 23.35% | 9.31% |
+| 2024 |  | 10.60 | 8.29 | left out: UN-estimated weight (D19) | reported | reported |  |  |  |  |
+| 2025 |  | 7.62 |  | no usable weight | reported | missing |  |  |  |  |
+
+## Tunisia 2023 mirror estimate (D24 decision 2), HS 1509, importers reports, reported weights only
+
+[Mirror unit value] for Tunisia: bilateral data exists for 2023 only. Value and weight of the importers' reported-weight lines; D24 states 5.95 USD/kg (869.6M USD / 146.0 kt), the same figure as in D13.
+
+| year | value_usd (M) | weight_kg (kt) | mirror_uv_usd_per_kg (USD/kg) |
+|---|---|---|---|
+| 2023 | 869.6 | 146.0 | 5.95 |
+
+## P2 same-border comparison, 2023, HS 150920 (extra virgin), importers own reports, reported-weight lines only
+
+Visual: same-border bars, 2023, HS 150920 (extra virgin), importer on the axis, origin in the legend. `*_uv_per_kg` = [Import unit value (reported weights)] by origin; `discount_vs_italy_pct` = [Same-border discount vs Italy]. Blank where the origin has no reported-weight line at that importer (the Spain bar is empty at the USA).
+
+| importer_code | importer | tunisia_uv_per_kg (USD/kg) | italy_uv_per_kg (USD/kg) | spain_uv_per_kg (USD/kg) | discount_vs_italy_pct (%) |
+|---|---|---|---|---|---|
+| 724 | Spain | 5.76 | 6.41 |  | 10.15% |
+| 842 | USA | 5.71 | 6.96 |  | 17.96% |
+| 76 | Brazil | 6.54 | 7.50 | 7.22 | 12.81% |
+| 124 | Canada | 6.98 | 6.64 | 7.05 | -5.05% |
+| 554 | New Zealand | 6.16 | 7.23 | 6.57 | 14.70% |
+| 757 | Switzerland | 7.19 | 9.54 | 7.34 | 24.57% |
+
+## check of the importer list: largest importers of Tunisian HS 150920 in 2023 (all weight statuses), with the weight status of the Tunisian, Italian and Spanish lines
+
+Check of the choice of the six importers: the largest importers of Tunisian HS 150920 in 2023 with the weight status of the Tunisian, Italian and Spanish lines. The six used are those reporting weights for both Tunisian and Italian oil.
+
+| rank | importer | reporter_code | tunisia_value_usd (M) | tunisia_status | italy_status | spain_status |
+|---|---|---|---|---|---|---|
+| 1 | Italy | 380 | 258.4 | reported |  | reported |
+| 2 | Spain | 724 | 207.9 | reported | reported |  |
+| 3 | United States | 842 | 174.7 | reported | reported | estimated |
+| 4 | Canada | 124 | 57.2 | reported | reported | reported |
+| 5 | France | 251 | 54.1 | estimated | reported | missing |
+| 6 | Portugal | 620 | 8.0 | estimated | reported | estimated |
+| 7 | Brazil | 76 | 7.6 | reported | reported | reported |
+| 8 | Saudi Arabia | 682 | 7.1 | estimated | estimated | estimated |
+| 9 | Switzerland | 757 | 5.1 | reported | reported | reported |
+| 10 | New Zealand | 554 | 4.5 | reported | reported | reported |
+| 11 | Oman | 512 | 2.7 | reported | reported | reported |
+| 12 | United Kingdom | 826 | 2.3 | reported | reported | reported |
+
+## P2 Tunisia destinations by region, 2023, HS 1509, exports (bilateral, partner World and self-trade dropped)
+
+Visual: Tunisia destinations by region, 2023, HS 1509, exports, partner World and self-trade dropped. `value_usd` = [Bilateral value USD] by dim_country[region] of the destination (dim_partner side); `share_of_tunisia_exports` = [Share of exporter's exports].
+
+| region | value_usd (M) | share_of_tunisia_exports (%) |
+|---|---|---|
+| Total | 1,207.6 | 100.00% |
+| EU Mediterranean | 837.5 | 69.36% |
+| North America | 279.1 | 23.11% |
+| North Africa | 24.4 | 2.02% |
+| Middle East | 16.9 | 1.40% |
+| Rest of world | 13.7 | 1.13% |
+| Other Europe | 12.1 | 1.01% |
+| Other EU | 9.0 | 0.75% |
+| Latin America | 8.1 | 0.67% |
+| Asia-Pacific | 6.8 | 0.56% |
+
+## P2 export unit value by trade role, 2023, HS 1509, exports
+
+Export unit value by dim_country[trade_role], 2023, HS 1509: group unit value per D19 (reported and estimated class only). Tunisia 2023 is class missing, so Bulk origin here is the other bulk origins.
+
+| trade_role | reporters | reporters_used | value_usd (M) | uv_usd_per_kg (USD/kg) |
+|---|---|---|---|---|
+| Bottling hub | 1 | 1 | 2,208.6 | 7.77 |
+| Bulk origin | 3 | 2 | 1,989.9 | 4.88 |
+| Other | 114 | 103 | 3,334.1 | 6.24 |
+| Producer and hub | 1 | 1 | 4,342.9 | 6.57 |

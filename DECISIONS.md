@@ -808,3 +808,45 @@ where coverage is low).
 
 **Consequences.** In years with a large missing share (2012, 2014, 2019, 2025) the implied volume rests on the
 price of a narrower set of countries; the coverage card shows how narrow. 2025 stays greyed (D20).
+
+---
+
+## D24 — Page 2 (M4): origin price gap, Tunisia 2023 estimate, roles and regions (decided 2026-11-22)
+
+**Context.** D8 fixed a test for the page-2 headline: the ratio of the Italy (and Spain) export unit value to the Tunisia
+export unit value. If the ratio is below about 1.5 in every year, the "large multiple" framing is dropped; if it is 2 or
+more in some years, it is kept. D19 keeps estimated weights out of this ratio. The user chose the recommendations below on
+2026-11-22.
+
+**Result of the D8 test (reported weights only).** Italy / Tunisia: 1.67 (2012), 1.49, 1.50, 1.51, 1.28, 1.33, 1.52, 1.71,
+1.97 (2020), 1.57, 1.39 (2022), and about 1.30 in 2023 with the Tunisia estimate. The ratio is never 2 or more and is often
+1.5 or more, so neither threshold is met cleanly. Tunisia 2024 is class "estimated" (UN weights), so it is left out of the
+ratio (its 2024 unit value of 9.98 would give 1.06; not used for the headline).
+
+**Decision 1 (framing).** Drop "large multiple". Headline: "Tunisian olive oil sells at a 25 to 50 percent discount to
+Italian oil at the border; in the 2023 price spike it was at the low end (about 23 percent, estimate)". Always labelled
+"border price gap, not margin".
+
+**Decision 2 (Tunisia 2023).** Use the mirror estimate: what importers paid for Tunisian HS 1509 oil in 2023, lines with
+reported weights only. It is 5.95 USD/kg (869.6M USD / 146.0 kt), the same figure as in D13. It is shown as a separate
+marker and labelled an estimate.
+
+**Decision 3 (roles).** `trade_role` is a Power Query column of `dim_country`: Bulk origin = Tunisia, Türkiye, Morocco;
+Bottling hub = Italy; Producer and hub = Spain (shown separately, because most of its exports are its own oil). An
+`is_bulk_origin` flag follows from it. Page 2 compares Tunisia, Italy and Spain only: Greece and Portugal are mostly class
+"estimated" and would show broken lines.
+
+**Decision 4 (regions).** `region` is a custom Power Query column of `dim_country` (EU Mediterranean, Other EU, Other
+Europe, North Africa, Middle East, North America, Latin America, Asia-Pacific, Rest of world), built from a hand code list
+with a fallback (EU member not in the list = Other EU; anything else = Rest of world). It is chosen over UN M49 because it
+matches the olive-oil story: Mediterranean producers versus markets.
+
+**Same-border comparison.** Extra virgin (HS 150920), 2023, importers' reports, reported weights only. It uses the six
+largest importers of Tunisian extra virgin that report weights for both Tunisian and Italian oil: Spain, USA, Canada,
+Brazil, Switzerland and New Zealand. Example, USA: Tunisia 5.71 vs Italy 6.96 USD/kg (18 percent cheaper). Spain bars are
+empty where Spain's weight is estimated (USA).
+
+**Consequences.** The D8 measures live in `powerbi/measures.dax` section 9; expected values are in
+`powerbi/expected_values.md` (page 2 section). `BUILD_GUIDE` is not extended: page 2 is built directly, now that page 1 is finished.
+
+---

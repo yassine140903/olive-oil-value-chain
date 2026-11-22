@@ -58,6 +58,46 @@ NOTES: dict[str, str] = {
     "class_chart_reporters": "[Weight class] and the single-country unit value per year for the five chart reporters.",
     "tunisia_2023_single": "Tunisia 2023 on its own: class `missing`, so [World unit value] is blank in a Tunisia-only context.",
     "reporters_per_year": "Reporters per year with HS 1509 export value: the footnote about 2025.",
+    # Page 2 (M4, D8 / D19 / D24)
+    "p2_price_gap": (
+        "Visuals: price chart (Tunisia, Italy, Spain export unit value), ratio chart and the discount card. `*_uv_per_kg` = [Tunisia export price], "
+        "[Italy export price], [Spain export price]: the exporter's own unit value when its D9 class is reported, otherwise the 2023 mirror "
+        "estimate (importers' reports, reported weights only), otherwise blank. Estimated-class years (Tunisia 2024) are left out (D19). "
+        "`tunisia_source` = [Tunisia price source]. `italy_over_tunisia` / `spain_over_tunisia` = [Italy / Tunisia price ratio] / [Spain / Tunisia "
+        "price ratio] (plain ratios, e.g. 1.670 = 1.67 times; D8 test: below about 1.5 in every year drops the 'large multiple' framing). "
+        "`*_discount_*_pct` = [Tunisia discount vs Italy] / [Tunisia discount vs Spain] = 1 - Tunisia / hub. Border price gap, not margin."
+    ),
+    "p2_tunisia_mirror": (
+        "[Mirror unit value] for Tunisia: bilateral data exists for 2023 only. Value and weight of the importers' reported-weight lines; "
+        "D24 states 5.95 USD/kg (869.6M USD / 146.0 kt), the same figure as in D13."
+    ),
+    "p2_same_border": (
+        "Visual: same-border bars, 2023, HS 150920 (extra virgin), importer on the axis, origin in the legend. `*_uv_per_kg` = [Import unit value "
+        "(reported weights)] by origin; `discount_vs_italy_pct` = [Same-border discount vs Italy]. Blank where the origin has no reported-weight line "
+        "at that importer (the Spain bar is empty at the USA)."
+    ),
+    "p2_same_border_importers": (
+        "Check of the choice of the six importers: the largest importers of Tunisian HS 150920 in 2023 with the weight status of the Tunisian, "
+        "Italian and Spanish lines. The six used are those reporting weights for both Tunisian and Italian oil."
+    ),
+    "p2_regions": (
+        "Visual: Tunisia destinations by region, 2023, HS 1509, exports, partner World and self-trade dropped. `value_usd` = [Bilateral value USD] "
+        "by dim_country[region] of the destination (dim_partner side); `share_of_tunisia_exports` = [Share of exporter's exports]."
+    ),
+    "p2_roles_2023": (
+        "Export unit value by dim_country[trade_role], 2023, HS 1509: group unit value per D19 (reported and estimated class only). "
+        "Tunisia 2023 is class missing, so Bulk origin here is the other bulk origins."
+    ),
+}
+
+# Heading printed before a block (page 2 starts a new part of the same file, after the page-1 tables).
+SECTION_HEADS: dict[str, str] = {
+    "p2_price_gap": (
+        "# Expected values for page 2 (M4): where the money is captured\n\n"
+        "Computed by the `p2_*` blocks of `powerbi/reference/expected.sql` from the marts and the D9 class table, without DAX. "
+        "Region map and trade roles are copied from `powerbi/queries/dim_country.pq` (D24). Unit values in USD per kg; ratios are plain "
+        "multiples (1.500 = 1.5 times); discounts and shares in %.\n"
+    ),
 }
 
 PREFACE = """# Expected values for page 1 (M3)
@@ -155,6 +195,8 @@ def main() -> int:
             continue
         cols = [d[0] for d in result.description]
         rows = result.fetchall()
+        if name in SECTION_HEADS:
+            md.append(SECTION_HEADS[name])
         md.append(f"## {title}\n")
         if name in NOTES:
             md.append(NOTES[name] + "\n")

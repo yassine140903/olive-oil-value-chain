@@ -340,3 +340,113 @@ COUNTROWS ( FILTER ( check_bilateral_totals, NOT check_bilateral_totals[is_consi
 // Expected below 0.01 (floating-point rounding).
 QA max abs difference USD =
 MAX ( check_bilateral_totals[abs_difference_usd] )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 9. PAGE 2: WHERE THE MONEY IS CAPTURED (D8, D19, D24)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Unit value of what importers paid for oil FROM the country in context (mirror statistics, D13): importers' own import
+// reports, lines with a REPORTED weight only. Bilateral data exists for 2023 only, so it is BLANK in other years.
+Mirror unit value =
+VAR Origins = VALUES ( dim_country[code] )
+RETURN
+    CALCULATE (
+        DIVIDE ( SUM ( fact_trade_bilateral[value_usd] ), SUM ( fact_trade_bilateral[net_weight_kg] ) ),
+        REMOVEFILTERS ( dim_country ),
+        REMOVEFILTERS ( dim_partner ),
+        REMOVEFILTERS ( dim_flow ),
+        TREATAS ( Origins, dim_partner[code] ),
+        dim_flow[flow_code] = "M",
+        fact_trade_bilateral[weight_status] = "reported",
+        fact_trade_bilateral[net_weight_kg] > 0
+    )
+
+// Export unit value for the D8 comparison (D19: estimated weights are kept OUT of the Tunisia-vs-hubs ratio).
+// The exporter's own unit value when its class is "reported"; otherwise the mirror estimate where it exists (2023 only),
+// for one country and one year; otherwise BLANK. Exports are fixed inside the measure.
+Export unit value (D8) =
+CALCULATE (
+    VAR Own = IF ( [Weight class] = "reported", [World unit value] )
+    RETURN
+        IF (
+            NOT ISBLANK ( Own ),
+            Own,
+            IF ( HASONEVALUE ( dim_country[code] ) && HASONEVALUE ( dim_year[year] ) && [Value USD] > 0, [Mirror unit value] )
+        ),
+    dim_flow[flow_code] = "X"
+)
+
+// Where the D8 unit value comes from (tooltips and the Tunisia card).
+Export unit value source =
+VAR Own = CALCULATE ( IF ( [Weight class] = "reported", [World unit value] ), dim_flow[flow_code] = "X" )
+VAR ClassX = CALCULATE ( [Weight class], dim_flow[flow_code] = "X" )
+RETURN
+    SWITCH (
+        TRUE (),
+        NOT ISBLANK ( Own ), "reported by the exporter",
+        NOT ISBLANK ( [Export unit value (D8)] ), "estimate: what importers paid (mirror)",
+        ClassX = "estimated", "left out: UN-estimated weight (D19)",
+        "no usable weight"
+    )
+
+Tunisia export price =
+CALCULATE ( [Export unit value (D8)], REMOVEFILTERS ( dim_country ), dim_country[code] = 788 )
+
+Italy export price =
+CALCULATE ( [Export unit value (D8)], REMOVEFILTERS ( dim_country ), dim_country[code] = 380 )
+
+Spain export price =
+CALCULATE ( [Export unit value (D8)], REMOVEFILTERS ( dim_country ), dim_country[code] = 724 )
+
+Tunisia price source =
+CALCULATE ( [Export unit value source], REMOVEFILTERS ( dim_country ), dim_country[code] = 788 )
+
+// The two Tunisia series of the price chart: the reported line, and the 2023 mirror estimate as a lone marker.
+Tunisia export price (reported) =
+IF ( [Tunisia price source] = "reported by the exporter", [Tunisia export price] )
+
+Tunisia export price (estimate) =
+IF ( [Tunisia price source] = "estimate: what importers paid (mirror)", [Tunisia export price] )
+
+// Origin price discount (D8) = 1 - UV(Tunisia) / UV(hub). "Border price gap, not margin". Format: 0.0%
+Tunisia discount vs Italy =
+VAR T = [Tunisia export price]
+VAR I = [Italy export price]
+RETURN IF ( NOT ISBLANK ( T ) && NOT ISBLANK ( I ), 1 - DIVIDE ( T, I ) )
+
+Tunisia discount vs Spain =
+VAR T = [Tunisia export price]
+VAR S = [Spain export price]
+RETURN IF ( NOT ISBLANK ( T ) && NOT ISBLANK ( S ), 1 - DIVIDE ( T, S ) )
+
+// Hub / Tunisia price ratio (D8 test: below about 1.5 in every year drops the "large multiple" framing). Format: 0.00
+Italy / Tunisia price ratio =
+DIVIDE ( [Italy export price], [Tunisia export price] )
+
+Spain / Tunisia price ratio =
+DIVIDE ( [Spain export price], [Tunisia export price] )
+
+// Reference line at 1.0 (same price) on the ratio chart, only where a ratio exists.
+Parity (1.0) =
+IF ( NOT ISBLANK ( [Italy / Tunisia price ratio] ) || NOT ISBLANK ( [Spain / Tunisia price ratio] ), 1 )
+
+// Same border (D8): what ONE importer pays per kg, by origin, from its own import report, reported weights only.
+// Used with importer (dim_country) on the axis and origin (dim_partner) in the legend. Imports are fixed inside. Format: 0.00
+Import unit value (reported weights) =
+CALCULATE (
+    DIVIDE ( SUM ( fact_trade_bilateral[value_usd] ), SUM ( fact_trade_bilateral[net_weight_kg] ) ),
+    dim_flow[flow_code] = "M",
+    fact_trade_bilateral[weight_status] = "reported",
+    fact_trade_bilateral[net_weight_kg] > 0
+)
+
+// Same-border discount: how much cheaper Tunisian oil is than Italian oil at the importer(s) in context. Format: 0.0%
+Same-border discount vs Italy =
+VAR T = CALCULATE ( [Import unit value (reported weights)], REMOVEFILTERS ( dim_partner ), dim_partner[code] = 788 )
+VAR I = CALCULATE ( [Import unit value (reported weights)], REMOVEFILTERS ( dim_partner ), dim_partner[code] = 380 )
+RETURN IF ( NOT ISBLANK ( T ) && NOT ISBLANK ( I ), 1 - DIVIDE ( T, I ) )
+
+// Share of the bilateral value in view going to each destination (Tunisia's destinations by region). Format: 0.0%
+Share of exporter's exports =
+DIVIDE ( [Bilateral value USD], CALCULATE ( [Bilateral value USD], REMOVEFILTERS ( dim_partner ) ) )

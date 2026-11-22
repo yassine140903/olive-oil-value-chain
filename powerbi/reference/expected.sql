@@ -220,3 +220,152 @@ select class, coverage, total_value as total_value_usd, weighted_value as weight
 
 -- @reporters_per_year: Number of reporters with HS 1509 export value (footnote about 2025)
 select year, count(*) as reporters from cls where flow_code = 'X' and total_value > 0 group by year order by year;
+
+-- =====================================================================================================================
+-- PAGE 2 (M4, D8 / D19 / D24): where the money is captured. Same method as above: independent of the DAX in measures.dax
+-- section 9. Everything below reuses the class table `cls` (D9 class per reporter x year x flow on HS 1509).
+-- =====================================================================================================================
+
+-- @p2_setup: page-2 helper tables (region map, trade roles, mirror unit value; no output)
+-- Regions and roles of powerbi/queries/dim_country.pq (D24). Keep identical to dim_country.pq.
+create or replace temp table region_map as
+select * from (values
+    (724, 'EU Mediterranean'), (380, 'EU Mediterranean'), (300, 'EU Mediterranean'), (620, 'EU Mediterranean'),
+    (251, 'EU Mediterranean'), (191, 'EU Mediterranean'), (196, 'EU Mediterranean'), (470, 'EU Mediterranean'),
+    (705, 'EU Mediterranean'),
+    (788, 'North Africa'), (504, 'North Africa'), (12, 'North Africa'), (818, 'North Africa'), (434, 'North Africa'),
+    (792, 'Middle East'), (760, 'Middle East'), (422, 'Middle East'), (400, 'Middle East'), (376, 'Middle East'),
+    (275, 'Middle East'), (682, 'Middle East'), (784, 'Middle East'), (368, 'Middle East'), (364, 'Middle East'),
+    (414, 'Middle East'), (634, 'Middle East'), (512, 'Middle East'), (48, 'Middle East'), (887, 'Middle East'),
+    (842, 'North America'), (124, 'North America'), (484, 'North America'),
+    (76, 'Latin America'), (32, 'Latin America'), (152, 'Latin America'), (170, 'Latin America'), (604, 'Latin America'),
+    (858, 'Latin America'), (218, 'Latin America'), (862, 'Latin America'), (600, 'Latin America'), (68, 'Latin America'),
+    (188, 'Latin America'), (591, 'Latin America'), (320, 'Latin America'), (214, 'Latin America'), (192, 'Latin America'),
+    (222, 'Latin America'), (340, 'Latin America'), (558, 'Latin America'),
+    (156, 'Asia-Pacific'), (392, 'Asia-Pacific'), (410, 'Asia-Pacific'), (699, 'Asia-Pacific'), (36, 'Asia-Pacific'),
+    (554, 'Asia-Pacific'), (490, 'Asia-Pacific'), (344, 'Asia-Pacific'), (702, 'Asia-Pacific'), (458, 'Asia-Pacific'),
+    (764, 'Asia-Pacific'), (360, 'Asia-Pacific'), (608, 'Asia-Pacific'), (704, 'Asia-Pacific'),
+    (826, 'Other Europe'), (757, 'Other Europe'), (579, 'Other Europe'), (643, 'Other Europe'), (804, 'Other Europe'),
+    (8, 'Other Europe'), (688, 'Other Europe'), (499, 'Other Europe'), (70, 'Other Europe'), (807, 'Other Europe'),
+    (352, 'Other Europe')
+) as t(code, region_name);
+-- EU27 by Comtrade code, as in dim_country.pq (Eu27Codes).
+create or replace temp table eu27 as
+select unnest([40, 56, 100, 191, 196, 203, 208, 233, 246, 251, 276, 300, 348, 372, 380, 428, 440, 442, 470, 528, 616, 620, 642, 703, 705, 724, 752]) as code;
+-- region: the map first; else EU member = Other EU; else Rest of world.  trade_role: static by code.
+create or replace temp view country_p2 as
+select c.code, l.display_label,
+       coalesce(m.region_name, case when e.code is not null then 'Other EU' else 'Rest of world' end) as region,
+       case when c.code in (788, 792, 504) then 'Bulk origin'
+            when c.code = 380 then 'Bottling hub'
+            when c.code = 724 then 'Producer and hub'
+            else 'Other' end as trade_role
+from dcty c
+join country_label l on l.code = c.code
+left join region_map m on m.code = c.code
+left join eu27 e on e.code = c.code;
+-- Mirror unit value (D13): what importers paid for oil FROM the origin, importers own reports, flow M, HS 1509,
+-- lines with a reported weight only. One row per origin and year.
+create or replace temp table mirror as
+select partner_code as origin_code, year,
+       sum(value_usd) as value_usd, sum(net_weight_kg) as weight_kg,
+       sum(value_usd) / nullif(sum(net_weight_kg), 0) as mirror_uv_usd_per_kg
+from fb join dcom c using (commodity_code)
+where c.heading = '1509' and flow_code = 'M' and weight_status = 'reported' and net_weight_kg > 0
+group by all;
+-- D8 export unit value per reporter x year: own unit value when class is reported; else the mirror estimate where it exists
+-- and the exporter has export value that year; else null.
+create or replace temp table d8uv as
+select k.reporter_code, k.year, k.class,
+       case when k.class = 'reported' then k.weighted_value / nullif(k.weight_kg, 0)
+            when k.total_value > 0 then m.mirror_uv_usd_per_kg end as d8_uv,
+       case when k.class = 'reported' then 'reported by the exporter'
+            when k.total_value > 0 and m.mirror_uv_usd_per_kg is not null then 'estimate: what importers paid (mirror)'
+            when k.class = 'estimated' then 'left out: UN-estimated weight (D19)'
+            else 'no usable weight' end as source
+from cls k left join mirror m on m.origin_code = k.reporter_code and m.year = k.year
+where k.flow_code = 'X';
+
+-- @p2_price_gap: P2 price chart and discount: Tunisia, Italy, Spain export unit value (D8) and the Tunisia gap, 2012-2025
+--   Tunisia / Italy / Spain unit value = [Tunisia export price] etc. A reporter-year that is not class reported uses the mirror estimate
+--   (2023 only); estimated-class years (e.g. Tunisia 2024) stay blank. The `italy_over_tunisia` column is the D8 test statistic.
+with y as (select unnest(range(2012, 2026)) as year)
+select y.year,
+       t.d8_uv as tunisia_uv_per_kg,
+       i.d8_uv as italy_uv_per_kg,
+       s.d8_uv as spain_uv_per_kg,
+       coalesce(t.source, 'no usable weight') as tunisia_source,
+       coalesce(i.class, 'no data') as italy_class,
+       coalesce(s.class, 'no data') as spain_class,
+       i.d8_uv / nullif(t.d8_uv, 0) as italy_over_tunisia,
+       s.d8_uv / nullif(t.d8_uv, 0) as spain_over_tunisia,
+       case when t.d8_uv is not null and i.d8_uv is not null then 1 - t.d8_uv / i.d8_uv end as tunisia_discount_vs_italy_pct,
+       case when t.d8_uv is not null and s.d8_uv is not null then 1 - t.d8_uv / s.d8_uv end as tunisia_discount_vs_spain_pct
+from y
+left join d8uv t on t.year = y.year and t.reporter_code = 788
+left join d8uv i on i.year = y.year and i.reporter_code = 380
+left join d8uv s on s.year = y.year and s.reporter_code = 724
+order by y.year;
+
+-- @p2_tunisia_mirror: Tunisia 2023 mirror estimate (D24 decision 2), HS 1509, importers reports, reported weights only
+select year, value_usd, weight_kg, mirror_uv_usd_per_kg from mirror where origin_code = 788 order by year;
+
+-- @p2_same_border: P2 same-border comparison, 2023, HS 150920 (extra virgin), importers own reports, reported-weight lines only
+--   unit value by origin Tunisia 788 / Italy 380 / Spain 724 at each importer; blank where that origin has no reported-weight line.
+--   `discount_vs_italy_pct` = [Same-border discount vs Italy] = 1 - UV(Tunisia) / UV(Italy).
+with imp as (select * from (values (724, 'Spain'), (842, 'USA'), (124, 'Canada'), (76, 'Brazil'), (757, 'Switzerland'), (554, 'New Zealand')) as t(importer_code, importer)),
+u as (
+    select reporter_code, partner_code,
+           sum(value_usd) / nullif(sum(net_weight_kg), 0) as uv
+    from fb
+    where commodity_code = '150920' and flow_code = 'M' and year = 2023
+      and weight_status = 'reported' and net_weight_kg > 0 and partner_code in (788, 380, 724)
+    group by all
+)
+select imp.importer_code, imp.importer,
+       max(u.uv) filter (where u.partner_code = 788) as tunisia_uv_per_kg,
+       max(u.uv) filter (where u.partner_code = 380) as italy_uv_per_kg,
+       max(u.uv) filter (where u.partner_code = 724) as spain_uv_per_kg,
+       1 - max(u.uv) filter (where u.partner_code = 788) / nullif(max(u.uv) filter (where u.partner_code = 380), 0) as discount_vs_italy_pct
+from imp left join u on u.reporter_code = imp.importer_code
+group by imp.importer_code, imp.importer order by imp.importer_code = 724 desc, imp.importer_code = 842 desc, imp.importer;
+
+-- @p2_same_border_importers: check of the importer list: largest importers of Tunisian HS 150920 in 2023 (all weight statuses), with the weight status of the Tunisian, Italian and Spanish lines
+select row_number() over (order by sum(value_usd) filter (where partner_code = 788) desc) as rank,
+       l.display_label as importer, reporter_code,
+       sum(value_usd) filter (where partner_code = 788) as tunisia_value_usd,
+       max(weight_status) filter (where partner_code = 788) as tunisia_status,
+       max(weight_status) filter (where partner_code = 380) as italy_status,
+       max(weight_status) filter (where partner_code = 724) as spain_status
+from fb join country_label l on l.code = reporter_code
+where commodity_code = '150920' and flow_code = 'M' and year = 2023 and partner_code in (788, 380, 724)
+group by reporter_code, l.display_label
+having sum(value_usd) filter (where partner_code = 788) is not null
+qualify rank <= 12 order by rank;
+
+-- @p2_regions: P2 Tunisia destinations by region, 2023, HS 1509, exports (bilateral, partner World and self-trade dropped)
+--   `value_usd` = [Bilateral value USD] by region of the destination; `share_of_tunisia_exports` = share of the exporter's exports measure.
+with f as (
+    select p.region, sum(b.value_usd) as value_usd
+    from fb b join dcom c using (commodity_code) join country_p2 p on p.code = b.partner_code
+    where c.heading = '1509' and b.reporter_code = 788 and b.flow_code = 'X' and b.year = 2023
+      and b.partner_code <> 0 and b.partner_code <> 788
+    group by all
+)
+select region, value_usd, value_usd / sum(value_usd) over () as share_of_tunisia_exports from f
+union all
+select 'Total', sum(value_usd), 1.0 from f
+order by value_usd desc;
+
+-- @p2_roles_2023: P2 export unit value by trade role, 2023, HS 1509, exports
+--   group unit value (D19) = value of weighted lines / weight over reporter-years in class reported or estimated. Tunisia 2023 is class
+--   missing, so it is not in the Bulk origin group here; see the mirror table above for its own price.
+select p.trade_role,
+       count(*) as reporters,
+       count(*) filter (where k.class in ('reported','estimated')) as reporters_used,
+       sum(k.total_value) as value_usd,
+       sum(k.weighted_value) filter (where k.class in ('reported','estimated'))
+         / nullif(sum(k.weight_kg) filter (where k.class in ('reported','estimated')), 0) as uv_usd_per_kg
+from cls k join country_p2 p on p.code = k.reporter_code
+where k.flow_code = 'X' and k.year = 2023
+group by p.trade_role order by p.trade_role;
