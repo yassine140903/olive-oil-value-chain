@@ -850,3 +850,102 @@ empty where Spain's weight is estimated (USA).
 `powerbi/expected_values.md` (page 2 section). `BUILD_GUIDE` is not extended: page 2 is built directly, now that page 1 is finished.
 
 ---
+
+## D25 — M5 scope: IOC data and the Tunisia page (decided 2026-11-24)
+
+**Context.** The brief's M5 is "IOC PDFs → second fact table → Tunisia page". The PDFs are the riskiest part and the data
+source is shown to the professor, so a fallback is fixed before the work starts. Nothing is downloaded yet.
+
+**Options (source).** A: PDFs only (as in the brief; slow, risky). B: a ready-made IOC table (faster; existence not confirmed
+when decided). C: the table for most years plus a few overlapping PDFs, so the Power Query deduplication is real.
+
+**Decision 1 (source).** C. If the PDFs do not parse cleanly, or do not match the table once published revisions are
+allowed for, by midday on 2026-11-24, they are dropped and B alone is used. Last resort if no table exists: a small
+Tunisia and world table copied by hand from the PDFs and checked twice, with the PDF and page noted for each number.
+
+**Decision 2 (traceability).** Every IOC row carries its source file name and publication date.
+
+**Decision 3 (years and countries).** Crop years from 2012/13 if the table allows it, otherwise the years obtained cleanly.
+All countries in the data are loaded; page 3 shows Tunisia. EU figures are flagged, kept out of country comparisons and
+never added to member states (they cover extra-EU trade only).
+
+**Decision 4 (page 3).** Harvest swings, share of kilos vs dollars, buyers, mirror gap, one gauge, one matrix. The gauge
+target is chosen after seeing the data. Page 4 and IOC prices are out.
+
+**Decision 5 (presentation).** Speaking notes (`powerbi/PRESENTATION.md`) on 2026-11-24; the 5-page document on its own day.
+
+**Reasoning.** 5-6 crop years (an earlier proposal) are too few for volatility and may miss the crop-year boundary change.
+
+**Consequences.** If the PDFs are dropped there may be no IOC revisions to deduplicate; the bilateral duplicate removal (D21)
+still covers the brief's general requirement. Columns, keys and the crop-year handling are decided after the profile, with
+the implementation plan.
+
+**Findings from the IOC pages (2026-11-24, headers and pages only, nothing downloaded).** The table exists: `statistics.xlsx`
+(dashboard data from 1990/91, published 2025-07) and `HO-W.xls` (world balances, published 2025-12). The IOC page defines the
+olive oil crop year as 1 October to 30 September and gives September for TABLE olives. This contradicts the brief's §10.2
+boundary change, to be checked in the files. Whether `dim_crop_year` still needs it is open, not decided.
+
+---
+
+## D26 — M5 data model and build plan (approved by the user, decided 2026-11-24)
+
+**Context.** Seven IOC files were profiled (`data/raw/ioc/run=20261124T115703Z`). All 12 PDF tables parse and the country rows
+sum to the printed totals, so the PDFs stay (D25 decision 1). All 12 state 1 October to 30 September (2020/21 to 2025/26):
+the brief's §10.2 claim for 2022/23 is wrong. Revisions are real: Tunisia production 2022/23 was 180, 180, then 217 (1,000 t);
+exports 2024/25 were 310, then 275.
+
+**Decision 1 (data).** Sources are `HO-W.xls` (from 2012/13) and the four PDFs. `statistics.xlsx` and `HO-CE.xls` are not used:
+the first mixes the EU with its members (2023/24 production 4,096 instead of 2,589). **Amends D25 decision 3:** no EU member
+countries. The EU member rows of `HO-W.xls` (constant 1,250 for Spain) are dropped.
+
+**Decision 2 (model).** `fact_balance`: one row per country and crop year. `dim_crop_year` carries start and end dates and is
+not linked to the calendar year table. The pipeline file keeps every published version with its file, date and status.
+
+**Decision 3 (Power Query).** Keep the newest version (on a tie `HO-W.xls` wins, as it is the detailed table), drop EU member
+rows, map country names, convert units, flag the EU.
+
+**Decision 4 (DAX).** Volatility, mirror gap %, gauge value and target (the average of the previous 10 harvests). 2025/26 is
+an estimate: left out of volatility and gauge, greyed in the matrix.
+
+**Decision 5 (reconciliation).** Comtrade 2023 exports, HS 1509, without intra-EU trade, implied volume, against 3/4 of IOC
+2022/23 plus 1/4 of 2023/24 world exports. Tolerance **+/-10%, fixed before computing**. It assumes even monthly trade, and
+whether IOC balances include pomace oil is unknown. The result is reported whether it passes or fails.
+
+---
+
+## D27 — M5 results; page 3 approved by the user (2026-11-24)
+
+**Result.** Page 3 (`p3Tunisia`) is built and approved in `olive_oil_trade_v4_page3.pbix`. Its displayed values were checked in Power BI Desktop
+against `expected_values.md` and SQL; the share lines were checked by eye only. The user approved the page. `v1` is unchanged.
+
+**Reconciliation (D26 decision 5).** 1,033.4 kt (Comtrade) against 1,073.4 kt (IOC): -3.7%, inside the +/-10% fixed beforehand.
+
+**Kilos share.** Tunisia's 2024 weight (UN-estimated) is left out, as on page 2 (D19). 2023 uses the labelled mirror estimate (D24).
+
+**Sources.** The PDFs passed the D25 test and stay, as revision history. All 500 `fact_balance` rows come from `HO-W.xls`.
+
+**Measures.** Eight unused page 3 measures were removed on the user's decision (38 remain); `Tunisia harvest change %` stays, unused by any
+visual. The final file is `olive_oil_trade_v5_page3.pbix`, rebuilt from `v1` with the shorter script.
+
+**Note.** The full `page3_model.tmdl` could not be
+re-applied over a model that already has the tables (Power BI's hidden date tables); apply it once, on `v1`.
+
+---
+
+## D28 — Presentation and revision doc replace the 5-page document (decided 2026-11-24)
+
+**Decision.** The user reports that the professor confirmed a presentation can replace the 5-page document (brief §7.4). The
+deliverable is an English PowerPoint of about 12 slides. A PDF revision doc is for the user only: what to say, the ETL pipeline
+step by step, every measure and visual, likely questions, and what not to claim. The pipeline appears in both; in the
+presentation it stays at two slides so that the graded Power Query work keeps its place.
+
+---
+
+**Built (D28, 2026-11-24).** `presentation/olive_oil_presentation.pptx` (12 slides with speaker notes) and
+`presentation/revision_guide.pdf` (14 pages). Corrections found while building, applied to `PRESENTATION.md`: estimated world
+volume FELL 20.5% in 2022-2024 (it was described as flat), and the discount to Italy is 22 to 49% in 2012-2022, not 25 to 50%
+(corrects D24 decision 1). The page 2 ratio chart subtitle was corrected to 22-49%
+at the user's request: the final file is now `olive_oil_trade_v6.pbix` (`v5` kept). A French version of the presentation,
+`olive_oil_presentation_fr.pptx`, was added.
+
+---

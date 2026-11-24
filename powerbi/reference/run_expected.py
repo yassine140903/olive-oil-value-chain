@@ -88,6 +88,53 @@ NOTES: dict[str, str] = {
         "Export unit value by dim_country[trade_role], 2023, HS 1509: group unit value per D19 (reported and estimated class only). "
         "Tunisia 2023 is class missing, so Bulk origin here is the other bulk origins."
     ),
+    # Page 3 (M5, D25 / D26)
+    "p3_dedup": (
+        "Version choice of `fact_balance.pq`: the newest version per country and crop year (latest `published_date`, on a tie HO-W). "
+        "`rows_from_pdf` is 0 because HO-W (2025-12-19) is at least as new as every PDF and wins the tie with PDF 122 (same date). The PDF residual "
+        "'Other countries' is dropped (HO-W lists those countries in detail). `duplicate_grain_rows` must be 0."
+    ),
+    "p3_unmapped": "Names in `ioc_balance_versions.parquet` that `ioc_country_map.pq` does not list. Must be empty (Power Query stops the refresh otherwise).",
+    "p3_tunisia_revisions": (
+        "Tunisia across the published versions: production 2022/23 was 180, 180, then 217 (1,000 t); exports 2024/25 were 310 (estimate), 275 (provisional, "
+        "PDF 122 and HO-W). Only the newest version reaches `fact_balance`."
+    ),
+    "p3_tunisia_balance": (
+        "Table / matrix: Tunisia balance after the newest-version rule, kt (1,000 t). `harvest_change_pct` = [Tunisia harvest change %]. "
+        "2024/25 is provisional, 2025/26 an estimate (greyed; not in volatility or gauge)."
+    ),
+    "p3_world_production": "The World row of the IOC (`is_total`): world balances, kt. `[Reconciliation IOC 2023 kt]` reads its exports. D26 anchors: production 2022/23 2,760, 2023/24 2,589, 2024/25 3,572.",
+    "p3_volatility": (
+        "Cards: [Tunisia harvest mean], [Tunisia harvest SD] (sample, n - 1), [Tunisia harvest CV] over the 13 crop years 2012/13 to 2024/25 "
+        "(2025/26 is an estimate and left out)."
+    ),
+    "p3_gauge": (
+        "Gauge: [Tunisia gauge value] (production of the crop year in view; default 2023/24, final) against [Tunisia gauge target] (mean of the "
+        "previous 10 harvests, 2013/14 to 2022/23). `vs_target_pct` = [Tunisia gauge vs target %]."
+    ),
+    "p3_components": (
+        "No double count: all rows except World add up to the World row of the same crop year (EU is one row, its members are not listed). "
+        "Differences are rounding only. This is what [Production kt] etc. rely on when they sum 'country' rows only."
+    ),
+    "p3_matrix": "Matrix: [Production kt] by crop year for EU, World and the ten biggest 2023/24 producers (kt). 2025/26 is an estimate (greyed in the report).",
+    "p3_mirror_gap": (
+        "Card: [Mirror gap % 2023]. `mirror_usd` = [Mirror imports from Tunisia 2023 USD], `reported_usd` = [Tunisia reported exports 2023 USD] (Tunisia's own "
+        "export report, HS 1509). Importers' reports record less than Tunisia says it exports (D13 figures: 954.66M against 1,207.6M USD)."
+    ),
+    "p3_shares": (
+        "Visual: Tunisia share of world export dollars against kilos, 2012-2025. `share_value_pct` = [Tunisia share of world export value], "
+        "`share_kilos_pct` = [Tunisia share of world export kilos] = [Tunisia export kg] / [Implied volume kg] (D23). Tunisia kilos use its own weight only "
+        "when its class is reported, the labelled mirror estimate for 2023 only (D24), and are blank otherwise (2024: UN-estimated weight, left out as in D19/D24; 2025: no data). "
+        "The world implied volume still counts estimated weights (D23). `tunisia_kilos_source` = [Tunisia kilos source]."
+    ),
+    "p3_reconciliation": (
+        "D26 reconciliation, computed once with the tolerance fixed in advance (+/-10%): Comtrade 2023 exports HS 1509 without intra-EU trade as an implied "
+        "volume (D23) against 3/4 of IOC 2022/23 plus 1/4 of 2023/24 world exports (kt). Measures: [Reconciliation Comtrade 2023 kt], [Reconciliation IOC 2023 kt], "
+        "[Reconciliation difference %], [Reconciliation result]. Nothing was tuned to pass. Assumes even monthly trade; whether IOC balances include pomace oil is unknown."
+    ),
+    "p3_reconciliation_context": (
+        "Context only, not a second test: how much the intra-EU removal and the choice of side (exporters' or importers' reports) move the difference."
+    ),
 }
 
 # Heading printed before a block (page 2 starts a new part of the same file, after the page-1 tables).
@@ -97,6 +144,13 @@ SECTION_HEADS: dict[str, str] = {
         "Computed by the `p2_*` blocks of `powerbi/reference/expected.sql` from the marts and the D9 class table, without DAX. "
         "Region map and trade roles are copied from `powerbi/queries/dim_country.pq` (D24). Unit values in USD per kg; ratios are plain "
         "multiples (1.500 = 1.5 times); discounts and shares in %.\n"
+    ),
+    "p3_dedup": (
+        "# Expected values for page 3 (M5): Tunisia and the IOC balances\n\n"
+        "Computed by the `p3_*` blocks of `powerbi/reference/expected.sql` from `data/marts/ioc_balance_versions.parquet` (`uv run python -m oliveoil.ioc`) and the "
+        "Comtrade marts, without DAX and without Power Query: the version choice, the name mapping and the drops are re-implemented in SQL. IOC figures are in "
+        "1,000 tonnes (kt), crop years 1 October to 30 September. Tunisia anchors (D26): production 2012/13 to 2024/25 = 220, 70, 340, 140, 100, 325, 140, 440, 140, 240, "
+        "217, 220, 340; mean 225.5, sample SD 109.7; world production 2022/23 2,760, 2023/24 2,589, 2024/25 3,572; gauge 2023/24 = 220 against 215.2.\n"
     ),
 }
 
@@ -191,7 +245,7 @@ def main() -> int:
             rel = con.sql(s)
             if rel is not None:
                 result = rel
-        if result is None or name == "setup":
+        if result is None or name in ("setup", "p3_setup"):
             continue
         cols = [d[0] for d in result.description]
         rows = result.fetchall()

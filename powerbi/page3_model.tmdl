@@ -1,0 +1,815 @@
+createOrReplace
+
+	/// stg_ioc_balance_versions (D26): every published version of the IOC balances, typed and checked, with NO row filtering.
+	/// Source: data/marts/ioc_balance_versions.parquet, written by `uv run python -m oliveoil.ioc` (HO-W.xls plus the PDFs 116, 118, 120, 122).
+	/// Staging query: right-click it in the Queries pane and untick "Enable load" (it feeds fact_balance only).
+	/// One row per source file x crop year x name as printed x indicator (P production, I imports, E exports, C consumption), value in kt
+	/// (1 kt = 1,000 tonnes). A blank cell of the source gives no row (blank is not zero). Statuses: Final, Provisional, Estimated.
+	/// Choosing the newest version, dropping the PDF residual and mapping the names is fact_balance's job, so the steps stay visible there.
+	/// Query name in Power BI: stg_ioc_balance_versions
+	expression stg_ioc_balance_versions =
+			let
+			    FilePath = Text.TrimEnd(DataFolder, {"\", "/"}) & "\ioc_balance_versions.parquet",
+			    ParquetSource = Parquet.Document(File.Contents(FilePath)),
+
+			    // Explicit types for every column (never rely on the automatic type detection for a model).
+			    SetColumnTypes = Table.TransformColumnTypes(
+			        ParquetSource,
+			        {
+			            {"source_file", type text},
+			            {"published_date", type date},
+			            {"source_priority", Int64.Type},
+			            {"status", type text},
+			            {"crop_year", type text},
+			            {"country_ioc", type text},
+			            {"indicator", type text},
+			            {"value_kt", type number}
+			        }
+			    ),
+
+			    // No silent failure: every row carries a value (the extractor writes no row for a blank cell).
+			    AssertEveryRowHasValue = if List.NonNullCount(Table.Column(SetColumnTypes, "value_kt")) = Table.RowCount(SetColumnTypes)
+			        then SetColumnTypes
+			        else error "stg_ioc_balance_versions: value_kt is null on at least one row",
+
+			    // The indicator is one of the four balance columns; anything else would silently vanish in the pivot of fact_balance.
+			    AssertIndicatorsKnown = if List.ContainsAll({"P", "I", "E", "C"}, List.Distinct(Table.Column(AssertEveryRowHasValue, "indicator")))
+			        then AssertEveryRowHasValue
+			        else error "stg_ioc_balance_versions: unknown indicator (expected P, I, E, C)",
+
+			    // Grain of the versions file: one value per source file x crop year x name x indicator. A duplicate here would double a total.
+			    AssertGrainIsUnique = if Table.RowCount(Table.Distinct(AssertIndicatorsKnown, {"source_file", "crop_year", "country_ioc", "indicator"})) = Table.RowCount(AssertIndicatorsKnown)
+			        then AssertIndicatorsKnown
+			        else error "stg_ioc_balance_versions: duplicate rows on (source_file, crop_year, country_ioc, indicator)"
+			in
+			    AssertGrainIsUnique
+		lineageTag: e77e4176-4b1b-5951-9e10-2d0531e4858a
+		annotation PBI_ResultType = Table
+
+	/// ioc_country_map (D26 decision 3): the IOC name (as written in ioc_balance_versions.parquet) -> the existing dim_country code and what kind of row it is.
+	/// Staging query ("Enable load" off). fact_balance reads it with a left join and STOPS if a name has no entry (no silent drop).
+	/// entity_type "country": a country, code = its dim_country code (the code under which Comtrade publishes it).
+	/// entity_type "eu"     : the IOC's EU row (extra-EU trade only for imports and exports). It is NOT the sum of listed countries and is
+	/// never added to them. Code 97 (European Union) exists in dim_country, so it is used, not invented.
+	/// entity_type "world"  : the IOC world total. Code 0 (World) exists in dim_country. It is the is_total row of fact_balance.
+	/// entity_type "group"  : a residual line of the IOC tables, no country behind it, so NO code (null; no code is invented):
+	/// "Other producing countries" and "Other non-producing countries" are the detail rows of HO-W,
+	/// "Other countries" is the residual of the PDFs, dropped in fact_balance (HO-W lists those countries in detail).
+	/// Taiwan: Comtrade publishes it as code 490 ("Other Asia, nes"), which dim_country labels Taiwan (D17). Palestine is 275, Russia 643, USA 842.
+	/// Keep this list identical to ioc_map in powerbi/reference/expected.sql.
+	/// Query name in Power BI: ioc_country_map
+	expression ioc_country_map =
+			let
+			    MapRows = Table.FromRows(
+			        {
+			            {"Albania", 8, "country"}, {"Algeria", 12, "country"}, {"Argentina", 32, "country"}, {"Australia", 36, "country"},
+			            {"Azerbaijan", 31, "country"}, {"Bosnia and Herzegovina", 70, "country"}, {"Brazil", 76, "country"}, {"Canada", 124, "country"},
+			            {"Chile", 152, "country"}, {"China", 156, "country"}, {"Croatia", 191, "country"}, {"Egypt", 818, "country"},
+			            {"Georgia", 268, "country"}, {"Iran", 364, "country"}, {"Iraq", 368, "country"}, {"Israel", 376, "country"},
+			            {"Japan", 392, "country"}, {"Jordan", 400, "country"}, {"Lebanon", 422, "country"}, {"Libya", 434, "country"},
+			            {"Mexico", 484, "country"}, {"Montenegro", 499, "country"}, {"Morocco", 504, "country"}, {"Norway", 579, "country"},
+			            {"Palestine", 275, "country"}, {"Russia", 643, "country"}, {"Saudi Arabia", 682, "country"}, {"Switzerland", 757, "country"},
+			            {"Syria", 760, "country"}, {"Taiwan", 490, "country"}, {"Tunisia", 788, "country"}, {"T" & Character.FromNumber(252) & "rkiye", 792, "country"},
+			            {"USA", 842, "country"}, {"Uruguay", 858, "country"}, {"Uzbekistan", 860, "country"},
+			            {"EU", 97, "eu"},
+			            {"World", 0, "world"},
+			            {"Other producing countries", null, "group"}, {"Other non-producing countries", null, "group"}, {"Other countries", null, "group"}
+			        },
+			        type table [country_ioc = text, country_code = Int64.Type, entity_type = text]
+			    ),
+
+			    // Guard: a name is listed once.
+			    AssertNamesUnique = if Table.RowCount(Table.Distinct(MapRows, {"country_ioc"})) = Table.RowCount(MapRows)
+			        then MapRows
+			        else error "ioc_country_map: a name is listed twice",
+
+			    // Guard: every code of the map must exist in dim_country (a typo would break the relationship silently).
+			    CodesInMap = List.Select(Table.Column(AssertNamesUnique, "country_code"), each _ <> null),
+			    AssertCodesExist = if List.ContainsAll(Table.Column(dim_country, "code"), CodesInMap)
+			        then AssertNamesUnique
+			        else error "ioc_country_map: a code of the map is missing from dim_country"
+			in
+			    AssertCodesExist
+		lineageTag: 0b520fd6-d53e-5661-ab9e-84e11d98a629
+		annotation PBI_ResultType = Table
+
+	/// dim_crop_year (D25, D26): the IOC crop-year dimension, built here (not in dbt). One row per crop year 2012/13 to 2025/26.
+	/// An olive oil crop year runs from 1 October to 30 September (all 12 IOC tables say so, 2020/21 to 2025/26; the brief's claim of a
+	/// boundary change for 2022/23 is wrong, D26). It is NOT linked to dim_year (calendar year): the Comtrade facts and the IOC fact are
+	/// joined by the reconciliation measure, not by a relationship. fact_balance[crop_year] relates to dim_crop_year[crop_year].
+	/// is_estimate = TRUE for 2025/26 (IOC estimate): left out of volatility and gauge, greyed in the matrix.
+	/// Query name in Power BI: dim_crop_year
+	table dim_crop_year
+		lineageTag: b2116cf3-f25a-5a33-b740-09bbc058a41e
+
+		column crop_year
+			dataType: string
+			lineageTag: 57e9a5e1-dacf-5241-a386-d71309faa1c2
+			summarizeBy: none
+			sourceColumn: crop_year
+
+		column crop_year_label
+			dataType: string
+			sortByColumn: sort_key
+			lineageTag: 7eaa43d9-ac40-5578-afb8-feb2e684e10a
+			summarizeBy: none
+			sourceColumn: crop_year_label
+
+		column start_year
+			dataType: int64
+			formatString: 0
+			lineageTag: 6a163bf8-8dcf-5835-9355-32907949390e
+			summarizeBy: none
+			sourceColumn: start_year
+
+		column start_date
+			dataType: dateTime
+			formatString: Long Date
+			lineageTag: 1428c73c-396f-5614-b569-bd2c73d4b5fe
+			summarizeBy: none
+			sourceColumn: start_date
+
+		column end_date
+			dataType: dateTime
+			formatString: Long Date
+			lineageTag: 3cc95bd5-569e-5ac3-9775-651f800bf797
+			summarizeBy: none
+			sourceColumn: end_date
+
+		column sort_key
+			dataType: int64
+			formatString: 0
+			lineageTag: 6a267dec-b200-55e6-aed4-4658c3e3f247
+			summarizeBy: none
+			sourceColumn: sort_key
+
+		column is_estimate
+			dataType: boolean
+			lineageTag: 4c19800a-eb25-5d81-8696-fec210dbc47e
+			summarizeBy: none
+			sourceColumn: is_estimate
+
+		partition dim_crop_year = m
+			mode: import
+			source =
+				let
+				    FirstStartYear = 2012,
+				    LastStartYear = 2025,
+				    LastNonEstimateStartYear = 2024,
+
+				    StartYears = List.Numbers(FirstStartYear, LastStartYear - FirstStartYear + 1),
+				    StartYearTable = Table.FromList(StartYears, Splitter.SplitByNothing(), {"start_year"}, null, ExtraValues.Error),
+				    SetColumnTypes = Table.TransformColumnTypes(StartYearTable, {{"start_year", Int64.Type}}),
+
+				    // Key and label. The key matches fact_balance[crop_year] exactly: "2023/24" (second part = last two digits of the next year).
+				    AddCropYear = Table.AddColumn(
+				        SetColumnTypes,
+				        "crop_year",
+				        each Text.From([start_year]) & "/" & Text.PadStart(Text.From(Number.Mod([start_year] + 1, 100)), 2, "0"),
+				        type text
+				    ),
+				    AddIsEstimate = Table.AddColumn(AddCropYear, "is_estimate", each [start_year] > LastNonEstimateStartYear, type logical),
+				    // Axis label: the estimate carries an asterisk that the page footnote explains.
+				    AddCropYearLabel = Table.AddColumn(AddIsEstimate, "crop_year_label", each [crop_year] & (if [is_estimate] then "*" else ""), type text),
+
+				    // Dates of the crop year: 1 October of the start year to 30 September of the next year.
+				    AddStartDate = Table.AddColumn(AddCropYearLabel, "start_date", each #date([start_year], 10, 1), type date),
+				    AddEndDate = Table.AddColumn(AddStartDate, "end_date", each #date([start_year] + 1, 9, 30), type date),
+
+				    // Sort key: "Sort by column" for crop_year_label (alphabetical order would be right here too, the key makes it explicit).
+				    AddSortKey = Table.AddColumn(AddEndDate, "sort_key", each [start_year], Int64.Type),
+
+				    ReorderColumns = Table.ReorderColumns(
+				        AddSortKey,
+				        {"crop_year", "crop_year_label", "start_year", "start_date", "end_date", "sort_key", "is_estimate"}
+				    ),
+
+				    // The key is what the fact joins on: check it is unique before loading.
+				    AssertCropYearIsUnique = if Table.RowCount(Table.Distinct(ReorderColumns, {"crop_year"})) = Table.RowCount(ReorderColumns)
+				        then ReorderColumns
+				        else error "dim_crop_year: duplicate crop_year"
+				in
+				    AssertCropYearIsUnique
+
+		annotation PBI_ResultType = Table
+
+	/// fact_balance (D26): the IOC olive oil balance, grain = one row per country (or EU / World / residual group) x crop year.
+	/// Built from stg_ioc_balance_versions (every published version) with named steps, in this order:
+	/// 1. MAP the names to dim_country codes (ioc_country_map). A name with no entry STOPS the refresh (no silent drop).
+	/// 2. DROP the PDF residual "Other countries": HO-W lists those countries in detail (as "Other producing countries" and "Other
+	/// non-producing countries" plus single countries), so keeping the PDF residual would count them twice. Guard: HO-W must cover
+	/// every crop year that has such a residual row.
+	/// 3. KEEP THE NEWEST VERSION per country x crop year (this is the deduplication, brief 7.1 / 7.6). Newest = latest published_date;
+	/// on a tie the lower source_priority wins, i.e. HO-W.xls beats PDF 122 (both published 2025-12-19). The whole row of the winning
+	/// file is kept, so one row never mixes two files; a blank cell of the winning file stays blank (blank is not zero).
+	/// 4. PIVOT the four indicators to columns (kt), add kg columns (1 kt = 1,000,000 kg), flag the World total and the EU row.
+	/// 5. GUARDS: unique grain, crop years known to dim_crop_year, estimates only in estimate years, one World row per crop year.
+	/// Rows are NOT additive across entity_type: "country" rows are the listed countries, "eu" is the IOC's own EU row (its members are not
+	/// listed and it is never added to countries), "world" is the total (is_total = TRUE), "group" are residual lines with no country code.
+	/// DAX (measures.dax section 10) sums "country" rows only when more than one row is in view.
+	/// Relationships: fact_balance[country_code] -> dim_country[code] (many to one, groups have a blank code);
+	/// fact_balance[crop_year] -> dim_crop_year[crop_year] (many to one). No link to dim_year (calendar years).
+	/// Query name in Power BI: fact_balance
+	table fact_balance
+		lineageTag: 6773c55c-eca4-5061-a510-6652d0019864
+
+		column crop_year
+			dataType: string
+			lineageTag: f68d784c-b871-5c63-8062-b94abd536375
+			summarizeBy: none
+			sourceColumn: crop_year
+
+		column country_code
+			dataType: int64
+			formatString: 0
+			lineageTag: 60b831d9-25f4-5cf3-a6cd-13b395853583
+			summarizeBy: none
+			sourceColumn: country_code
+
+		column country_ioc
+			dataType: string
+			lineageTag: 33decca5-1b31-5480-9b31-1242bd997623
+			summarizeBy: none
+			sourceColumn: country_ioc
+
+		column entity_type
+			dataType: string
+			lineageTag: aa4729a2-3530-5a98-99af-aa6ecf4a30aa
+			summarizeBy: none
+			sourceColumn: entity_type
+
+		column is_total
+			dataType: boolean
+			lineageTag: 041e81c1-0477-51fa-87b3-e92efd3199d1
+			summarizeBy: none
+			sourceColumn: is_total
+
+		column is_eu_aggregate
+			dataType: boolean
+			lineageTag: 3b2ce9bb-3921-5e64-99f5-2edb73b20873
+			summarizeBy: none
+			sourceColumn: is_eu_aggregate
+
+		column status
+			dataType: string
+			lineageTag: 6a0e5ef7-6b3c-5303-a569-4830460936af
+			summarizeBy: none
+			sourceColumn: status
+
+		column source_file
+			dataType: string
+			lineageTag: a443dd89-d230-5a08-9526-14a56992fecc
+			summarizeBy: none
+			sourceColumn: source_file
+
+		column published_date
+			dataType: dateTime
+			formatString: Long Date
+			lineageTag: c07635d4-1445-5ea6-b536-68dc1b2d21c9
+			summarizeBy: none
+			sourceColumn: published_date
+
+		column production_kt
+			dataType: double
+			formatString: #,0.0
+			lineageTag: aa4c1e15-3932-5a84-a133-f90f08a7a878
+			summarizeBy: none
+			sourceColumn: production_kt
+
+		column imports_kt
+			dataType: double
+			formatString: #,0.0
+			lineageTag: af4cdc04-67dc-5d3e-a392-27ffefc5834c
+			summarizeBy: none
+			sourceColumn: imports_kt
+
+		column exports_kt
+			dataType: double
+			formatString: #,0.0
+			lineageTag: 77f07a6d-870f-5776-9ff8-96820731d9c9
+			summarizeBy: none
+			sourceColumn: exports_kt
+
+		column consumption_kt
+			dataType: double
+			formatString: #,0.0
+			lineageTag: 4aea83c9-48c0-5649-b915-38f10af8c084
+			summarizeBy: none
+			sourceColumn: consumption_kt
+
+		column production_kg
+			dataType: double
+			formatString: #,0
+			lineageTag: cc925267-ebc9-58ff-89a4-6d42ee034c34
+			summarizeBy: none
+			sourceColumn: production_kg
+
+		column imports_kg
+			dataType: double
+			formatString: #,0
+			lineageTag: 9b8bf697-9993-5a80-975e-4146d9b3ab2a
+			summarizeBy: none
+			sourceColumn: imports_kg
+
+		column exports_kg
+			dataType: double
+			formatString: #,0
+			lineageTag: 7469d314-627b-5e81-a91d-2d3eb83f679b
+			summarizeBy: none
+			sourceColumn: exports_kg
+
+		column consumption_kg
+			dataType: double
+			formatString: #,0
+			lineageTag: c6598299-0ae9-5d04-a31a-ba0b0f01b70f
+			summarizeBy: none
+			sourceColumn: consumption_kg
+
+		partition fact_balance = m
+			mode: import
+			source =
+				let
+				    Source = stg_ioc_balance_versions,
+
+				    // 1. Map the names. entity_type is null for a name that is not in the map.
+				    MergeNameMap = Table.NestedJoin(Source, {"country_ioc"}, ioc_country_map, {"country_ioc"}, "map_match", JoinKind.LeftOuter),
+				    ExpandNameMap = Table.ExpandTableColumn(MergeNameMap, "map_match", {"country_code", "entity_type"}, {"country_code", "entity_type"}),
+				    // Expanding a join drops the column types to "any" (Power BI would load them as text): set them back.
+				    SetMapColumnTypes = Table.TransformColumnTypes(ExpandNameMap, {{"country_code", Int64.Type}, {"entity_type", type text}}),
+				    UnmappedNames = List.Distinct(Table.Column(Table.SelectRows(SetMapColumnTypes, each [entity_type] = null), "country_ioc")),
+				    AssertAllNamesMapped = if List.Count(UnmappedNames) = 0
+				        then SetMapColumnTypes
+				        else error "fact_balance: names with no entry in ioc_country_map: " & Text.Combine(UnmappedNames, ", "),
+
+				    // 2. Drop the PDF residual. Guard first: every crop year with a residual row must also be in HO-W.xls.
+				    ResidualCropYears = List.Distinct(Table.Column(Table.SelectRows(AssertAllNamesMapped, each [country_ioc] = "Other countries"), "crop_year")),
+				    HowCropYears = List.Distinct(Table.Column(Table.SelectRows(AssertAllNamesMapped, each [source_file] = "HO-W.xls"), "crop_year")),
+				    AssertResidualCoveredByHow = if List.ContainsAll(HowCropYears, ResidualCropYears)
+				        then AssertAllNamesMapped
+				        else error "fact_balance: a PDF residual row has a crop year that HO-W.xls does not cover, so dropping it would lose data",
+				    DropPdfResidual = Table.SelectRows(AssertResidualCoveredByHow, each [country_ioc] <> "Other countries"),
+
+				    // 3. Newest version per country x crop year. version_rank is one number: the publication date (as a day number) times 10, plus
+				    //    (9 - source_priority), so a later date always wins and on the same date the lower priority number (HO-W = 1) wins.
+				    AddVersionRank = Table.AddColumn(DropPdfResidual, "version_rank", each Number.From([published_date]) * 10 + (9 - [source_priority]), Int64.Type),
+				    NewestRankPerKey = Table.Group(AddVersionRank, {"country_ioc", "crop_year"}, {{"newest_rank", each List.Max([version_rank]), Int64.Type}}),
+				    JoinNewestVersion = Table.NestedJoin(
+				        AddVersionRank, {"country_ioc", "crop_year", "version_rank"},
+				        NewestRankPerKey, {"country_ioc", "crop_year", "newest_rank"},
+				        "newest_match", JoinKind.Inner
+				    ),
+				    KeepNewestVersion = Table.RemoveColumns(JoinNewestVersion, {"newest_match", "version_rank", "source_priority"}),
+
+				    // After the newest rule each country x crop year x indicator must be there once (the pivot would fail on a duplicate anyway).
+				    AssertOneVersionLeft = if Table.RowCount(Table.Distinct(KeepNewestVersion, {"country_ioc", "crop_year", "indicator"})) = Table.RowCount(KeepNewestVersion)
+				        then KeepNewestVersion
+				        else error "fact_balance: two versions left for the same country, crop year and indicator",
+
+				    // 4. Pivot: one column per indicator, kt. A cell the winning file leaves blank has no row, so it becomes null here.
+				    PivotIndicators = Table.Pivot(AssertOneVersionLeft, {"P", "I", "E", "C"}, "indicator", "value_kt"),
+				    RenameIndicators = Table.RenameColumns(
+				        PivotIndicators,
+				        {{"P", "production_kt"}, {"I", "imports_kt"}, {"E", "exports_kt"}, {"C", "consumption_kt"}}
+				    ),
+				    SetKtTypes = Table.TransformColumnTypes(
+				        RenameIndicators,
+				        {{"production_kt", type number}, {"imports_kt", type number}, {"exports_kt", type number}, {"consumption_kt", type number}}
+				    ),
+
+				    // Kilogram columns (1 kt = 1,000 tonnes = 1,000,000 kg), so the balance can sit next to Comtrade weights. null stays null.
+				    KtToKg = (kt as nullable number) as nullable number => if kt = null then null else kt * 1000000,
+				    AddProductionKg = Table.AddColumn(SetKtTypes, "production_kg", each KtToKg([production_kt]), type nullable number),
+				    AddImportsKg = Table.AddColumn(AddProductionKg, "imports_kg", each KtToKg([imports_kt]), type nullable number),
+				    AddExportsKg = Table.AddColumn(AddImportsKg, "exports_kg", each KtToKg([exports_kt]), type nullable number),
+				    AddConsumptionKg = Table.AddColumn(AddExportsKg, "consumption_kg", each KtToKg([consumption_kt]), type nullable number),
+
+				    // Flags. is_total: the World row (never add it to countries). is_eu_aggregate: the IOC's EU row (extra-EU trade only; never add it to members).
+				    AddIsTotal = Table.AddColumn(AddConsumptionKg, "is_total", each [entity_type] = "world", type logical),
+				    AddIsEuAggregate = Table.AddColumn(AddIsTotal, "is_eu_aggregate", each [entity_type] = "eu", type logical),
+
+				    // 5. Guards.
+				    AssertGrainIsUnique = if Table.RowCount(Table.Distinct(AddIsEuAggregate, {"country_ioc", "crop_year"})) = Table.RowCount(AddIsEuAggregate)
+				        then AddIsEuAggregate
+				        else error "fact_balance: duplicate rows on (country_ioc, crop_year)",
+				    FactCropYears = List.Distinct(Table.Column(AssertGrainIsUnique, "crop_year")),
+				    AssertCropYearsKnown = if List.ContainsAll(Table.Column(dim_crop_year, "crop_year"), FactCropYears)
+				        then AssertGrainIsUnique
+				        else error "fact_balance: a crop year of the facts is missing from dim_crop_year (extend FirstStartYear / LastStartYear there)",
+				    EstimateCropYears = Table.Column(Table.SelectRows(dim_crop_year, each [is_estimate]), "crop_year"),
+				    EstimatedStatusCropYears = List.Distinct(Table.Column(Table.SelectRows(AssertCropYearsKnown, each [status] = "Estimated"), "crop_year")),
+				    AssertEstimatesAreFlagged = if List.ContainsAll(EstimateCropYears, EstimatedStatusCropYears)
+				        then AssertCropYearsKnown
+				        else error "fact_balance: a crop year with status Estimated is not flagged is_estimate in dim_crop_year",
+				    AssertOneWorldRowPerCropYear = if Table.RowCount(Table.SelectRows(AssertEstimatesAreFlagged, each [is_total])) = List.Count(FactCropYears)
+				        then AssertEstimatesAreFlagged
+				        else error "fact_balance: expected exactly one World row (is_total) per crop year",
+
+				    ReorderColumns = Table.ReorderColumns(
+				        AssertOneWorldRowPerCropYear,
+				        {"crop_year", "country_code", "country_ioc", "entity_type", "is_total", "is_eu_aggregate", "status", "source_file", "published_date",
+				         "production_kt", "imports_kt", "exports_kt", "consumption_kt", "production_kg", "imports_kg", "exports_kg", "consumption_kg"}
+				    ),
+				    SortByCropYear = Table.Sort(ReorderColumns, {{"crop_year", Order.Ascending}, {"country_ioc", Order.Ascending}})
+				in
+				    SortByCropYear
+
+		annotation PBI_ResultType = Table
+
+	relationship 2fa2f7c6-c76b-5e78-9e0c-cf1253885938
+		fromColumn: fact_balance.country_code
+		toColumn: dim_country.code
+		fromCardinality: many
+		toCardinality: one
+		crossFilteringBehavior: oneDirection
+
+	relationship b01ded30-a54b-5ea6-ad1d-56dbbf8ad378
+		fromColumn: fact_balance.crop_year
+		toColumn: dim_crop_year.crop_year
+		fromCardinality: many
+		toCardinality: one
+		crossFilteringBehavior: oneDirection
+
+	ref table _Measures
+
+		/// Production in kt (1,000 tonnes) of the country in context. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+		measure 'Production kt' =
+				IF (
+				    HASONEVALUE ( fact_balance[country_ioc] ),
+				    SUM ( fact_balance[production_kt] ),
+				    CALCULATE ( SUM ( fact_balance[production_kt] ), fact_balance[entity_type] = "country" )
+				)
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Imports in kt of the country in context (the EU row is extra-EU imports). Same rule as above. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+		measure 'Imports kt' =
+				IF (
+				    HASONEVALUE ( fact_balance[country_ioc] ),
+				    SUM ( fact_balance[imports_kt] ),
+				    CALCULATE ( SUM ( fact_balance[imports_kt] ), fact_balance[entity_type] = "country" )
+				)
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Exports in kt of the country in context (the EU row is extra-EU exports). Same rule. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+		measure 'Exports kt' =
+				IF (
+				    HASONEVALUE ( fact_balance[country_ioc] ),
+				    SUM ( fact_balance[exports_kt] ),
+				    CALCULATE ( SUM ( fact_balance[exports_kt] ), fact_balance[entity_type] = "country" )
+				)
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Consumption in kt of the country in context. Same rule. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+		measure 'Consumption kt' =
+				IF (
+				    HASONEVALUE ( fact_balance[country_ioc] ),
+				    SUM ( fact_balance[consumption_kt] ),
+				    CALCULATE ( SUM ( fact_balance[consumption_kt] ), fact_balance[entity_type] = "country" )
+				)
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Status of the number shown (Final, Provisional or Estimated): the status of the newest IOC version used for that crop year (D26).
+		measure 'Balance status' =
+				CONCATENATEX ( VALUES ( fact_balance[status] ), fact_balance[status], ", ", fact_balance[status], ASC )
+			displayFolder: 10 Page 3
+
+		/// Hex font colour for the matrix text: the estimate crop year (2025/26) is grey, the others dark (D26).
+		measure 'Balance font colour (grey if estimate)' =
+				IF ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), "#9A9A92", "#333333" )
+			displayFolder: 10 Page 3
+
+		/// Tunisia's harvest (production) of the crop year in view, kt. Format: #,0
+		measure 'Tunisia production kt' =
+				CALCULATE ( SUM ( fact_balance[production_kt] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), dim_country[code] = 788 )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Mean harvest of the window, kt. 225.5 kt on the data of 24 Nov 2026. Format: #,0.0
+		measure 'Tunisia harvest mean' =
+				VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+				RETURN AVERAGEX ( Harvests, [Tunisia production kt] )
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Sample standard deviation (divides by n - 1, DAX STDEVX.S) of the window's harvests, kt. 109.7 kt. How far a harvest typically
+		/// lands from the mean, in kt. Format: #,0.0
+		measure 'Tunisia harvest SD' =
+				VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+				RETURN STDEVX.S ( Harvests, [Tunisia production kt] )
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// Coefficient of variation = SD / mean: the swing as a share of the average harvest (0.49 means a typical harvest is about half the mean
+		/// above or below it), comparable across countries. Format: 0.00
+		measure 'Tunisia harvest CV' =
+				DIVIDE ( [Tunisia harvest SD], [Tunisia harvest mean] )
+			formatString: 0.00
+			displayFolder: 10 Page 3
+
+		/// How many harvests the window really holds (13 expected). A card or tooltip next to the SD, so a gap in the data is visible.
+		measure 'Tunisia harvests counted' =
+				VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+				RETURN COUNTROWS ( FILTER ( Harvests, NOT ISBLANK ( [Tunisia production kt] ) ) )
+			formatString: 0
+			displayFolder: 10 Page 3
+
+		/// Harvest change against the crop year before, for the crop year in view (one crop year on the axis or in the slicer; BLANK otherwise
+		/// and BLANK when either harvest is missing). The estimate year 2025/26 shows a change too (greyed in the report). Format: 0.0%
+		measure 'Tunisia harvest change %' =
+				VAR Y = SELECTEDVALUE ( dim_crop_year[start_year] )
+				VAR ThisHarvest = CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+				VAR PreviousHarvest = CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y - 1 )
+				RETURN
+				    IF ( NOT ISBLANK ( Y ) && NOT ISBLANK ( ThisHarvest ) && NOT ISBLANK ( PreviousHarvest ), DIVIDE ( ThisHarvest - PreviousHarvest, PreviousHarvest ) )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Start year of the crop year the gauge shows (2023 = 2023/24 by default).
+		measure 'Gauge crop year start' =
+				VAR Selected = SELECTEDVALUE ( dim_crop_year[start_year] )
+				RETURN IF ( ISBLANK ( Selected ), 2023, Selected )
+			formatString: 0
+			displayFolder: 10 Page 3
+
+		/// Label for the gauge title, e.g. "2023/24".
+		measure 'Gauge crop year label' =
+				VAR Y = [Gauge crop year start]
+				RETURN CALCULATE ( SELECTEDVALUE ( dim_crop_year[crop_year] ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+			displayFolder: 10 Page 3
+
+		/// Gauge value: Tunisia's harvest in kt (220 for 2023/24). BLANK for an estimate year.
+		measure 'Tunisia gauge value' =
+				VAR Y = [Gauge crop year start]
+				VAR IsEstimate = CALCULATE ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+				RETURN
+				    IF ( NOT IsEstimate, CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y ) )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Gauge target: mean of the previous 10 harvests (215.2 kt for 2023/24: 2013/14 to 2022/23). BLANK unless all 10 exist and the crop year is
+		/// not an estimate. Format: #,0.0
+		measure 'Tunisia gauge target' =
+				VAR Y = [Gauge crop year start]
+				VAR IsEstimate = CALCULATE ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+				VAR Previous10 = FILTER ( ALL ( dim_crop_year ), dim_crop_year[start_year] >= Y - 10 && dim_crop_year[start_year] <= Y - 1 )
+				VAR WithHarvest = FILTER ( Previous10, NOT ISBLANK ( [Tunisia production kt] ) )
+				RETURN
+				    IF ( NOT IsEstimate && COUNTROWS ( WithHarvest ) = 10, AVERAGEX ( WithHarvest, [Tunisia production kt] ) )
+			formatString: #,0.0
+			displayFolder: 10 Page 3
+
+		/// How far the harvest is above (+) or below (-) the target. Format: 0.0%
+		measure 'Tunisia gauge vs target %' =
+				VAR GaugeValue = [Tunisia gauge value]
+				VAR GaugeTarget = [Tunisia gauge target]
+				RETURN IF ( NOT ISBLANK ( GaugeValue ) && NOT ISBLANK ( GaugeTarget ), DIVIDE ( GaugeValue, GaugeTarget ) - 1 )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Scale of the gauge: the biggest harvest of the window (440 kt, 2019/20). Format: #,0
+		measure 'Tunisia gauge max' =
+				VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+				RETURN MAXX ( Harvests, [Tunisia production kt] )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// What Tunisia reports as exports, HS 1509, 2023, USD. Format: $#,0.0,,"M"
+		measure 'Tunisia reported exports 2023 USD' =
+				CALCULATE (
+				    SUM ( fact_trade_world[value_usd] ),
+				    REMOVEFILTERS ( dim_country ),
+				    REMOVEFILTERS ( dim_year ),
+				    REMOVEFILTERS ( dim_flow ),
+				    REMOVEFILTERS ( dim_commodity ),
+				    dim_country[code] = 788,
+				    dim_year[year] = 2023,
+				    dim_flow[flow_code] = "X",
+				    dim_commodity[heading] = "1509"
+				)
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// What importers report as imports from Tunisia, HS 1509, 2023, USD (self-trade and World rows excluded). Format: $#,0.0,,"M"
+		measure 'Mirror imports from Tunisia 2023 USD' =
+				CALCULATE (
+				    SUM ( fact_trade_bilateral[value_usd] ),
+				    REMOVEFILTERS ( dim_country ),
+				    REMOVEFILTERS ( dim_partner ),
+				    REMOVEFILTERS ( dim_year ),
+				    REMOVEFILTERS ( dim_flow ),
+				    REMOVEFILTERS ( dim_commodity ),
+				    dim_partner[code] = 788,
+				    dim_year[year] = 2023,
+				    dim_flow[flow_code] = "M",
+				    dim_commodity[heading] = "1509",
+				    fact_trade_bilateral[partner_code] <> 0,
+				    fact_trade_bilateral[reporter_code] <> 788
+				)
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// Mirror gap % = (importers' reports - Tunisia's report) / Tunisia's report. Negative: importers record less than Tunisia says it exports.
+		/// About -21% on the data of 24 Nov 2026 (954.7M against 1,207.6M USD). Format: 0.0%
+		measure 'Mirror gap % 2023' =
+				VAR Mirror = [Mirror imports from Tunisia 2023 USD]
+				VAR Reported = [Tunisia reported exports 2023 USD]
+				RETURN IF ( NOT ISBLANK ( Mirror ) && NOT ISBLANK ( Reported ), DIVIDE ( Mirror - Reported, Reported ) )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Tunisia's export value, HS 1509, USD, calendar year in view.
+		measure 'Tunisia export value USD' =
+				CALCULATE (
+				    [Value USD],
+				    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				    dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				)
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// World export value, HS 1509, USD, all reporters, calendar year in view.
+		measure 'World export value USD' =
+				CALCULATE (
+				    [Value USD],
+				    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				    dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				)
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// Share of world export DOLLARS. Format: 0.0%
+		measure 'Tunisia share of world export value' =
+				DIVIDE ( [Tunisia export value USD], [World export value USD] )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Tunisia's export KILOS of the calendar year in view (needs one year in view; BLANK otherwise). Usable years only (D19, D24):
+		/// 1. Tunisia's own implied volume = its value / its unit value, ONLY when its D9 class is "reported".
+		/// 2. Otherwise, in 2023 only (the one year with bilateral data), the mirror estimate of D24: Tunisia's export value / the unit value
+		/// importers paid for Tunisian oil (reported weights only). It is an ESTIMATE: [Tunisia kilos source] says so.
+		/// 3. Otherwise BLANK. In particular 2024 (class "estimated": UN-estimated weight, circular, left out as in D19/D24) and 2025 (no data).
+		/// This is stricter than the world volume of D23, which does count estimated weights; the world side is unchanged.
+		measure 'Tunisia export kg' =
+				IF (
+				    HASONEVALUE ( dim_year[year] ),
+				    VAR TunisiaClass =
+				        CALCULATE (
+				            [Weight class],
+				            REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				            dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				        )
+				    VAR Own =
+				        IF (
+				            TunisiaClass = "reported",
+				            CALCULATE (
+				                [Implied volume kg],
+				                REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				                dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				            )
+				        )
+				    VAR MirrorEstimate =
+				        IF (
+				            SELECTEDVALUE ( dim_year[year] ) = 2023,
+				            CALCULATE (
+				                DIVIDE ( [Value USD], [Mirror unit value] ),
+				                REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				                dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				            )
+				        )
+				    RETURN
+				        IF ( NOT ISBLANK ( Own ), Own, MirrorEstimate )
+				)
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Where the Tunisian kilos come from (tooltip and footnote of the share chart).
+		measure 'Tunisia kilos source' =
+				IF (
+				    HASONEVALUE ( dim_year[year] ),
+				    VAR TunisiaClass =
+				        CALCULATE (
+				            [Weight class],
+				            REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				            dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				        )
+				    RETURN
+				        SWITCH (
+				            TRUE (),
+				            TunisiaClass = "reported", "Tunisia's own weight",
+				            NOT ISBLANK ( [Tunisia export kg] ), "estimate: what importers paid (mirror, D24)",
+				            TunisiaClass = "estimated", "left out: UN-estimated weight (D19)",
+				            "no usable weight"
+				        )
+				)
+			displayFolder: 10 Page 3
+
+		/// World export kilos = the implied volume of D23 (all export value priced at the unit value of the reporters with usable weight): an estimate.
+		measure 'World export kg (implied)' =
+				CALCULATE (
+				    [Implied volume kg],
+				    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				    dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				)
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Share of world export KILOS. BLANK where Tunisia has no usable weight; the 2023 point rests on the mirror estimate. Format: 0.0%
+		measure 'Tunisia share of world export kilos' =
+				DIVIDE ( [Tunisia export kg], [World export kg (implied)] )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Dollar share minus kilo share, in percentage points: positive = Tunisia earns a bigger share of the dollars than of the kilos.
+		/// Format: 0.0%
+		measure 'Tunisia value share minus kilo share' =
+				VAR ValueShare = [Tunisia share of world export value]
+				VAR KiloShare = [Tunisia share of world export kilos]
+				RETURN IF ( NOT ISBLANK ( ValueShare ) && NOT ISBLANK ( KiloShare ), ValueShare - KiloShare )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// The tolerance, in one place.
+		measure 'Reconciliation tolerance' =
+				0.10
+			formatString: 0%
+			displayFolder: 10 Page 3
+
+		/// Comtrade: exports between EU members, HS 1509, 2023, USD (exporters' reports). Format: $#,0.0,,"M"
+		measure 'Reconciliation intra-EU export value 2023 USD' =
+				CALCULATE (
+				    SUM ( fact_trade_bilateral[value_usd] ),
+				    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_partner ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				    dim_country[is_eu] = TRUE (), dim_partner[is_eu] = TRUE (),
+				    dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509",
+				    fact_trade_bilateral[partner_code] <> 0
+				)
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// Comtrade: world export value without intra-EU trade, HS 1509, 2023, USD.
+		measure 'Reconciliation extra-EU export value 2023 USD' =
+				CALCULATE (
+				    [Value USD],
+				    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				    dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				) - [Reconciliation intra-EU export value 2023 USD]
+			formatString: "$#,0.0,,""M"""
+			displayFolder: 10 Page 3
+
+		/// Comtrade side as an implied volume in kg (D23): the extra-EU value priced at the 2023 world unit value (D19). An estimate.
+		measure 'Reconciliation Comtrade 2023 kg' =
+				VAR WorldUnitValue2023 =
+				    CALCULATE (
+				        [World unit value],
+				        REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+				        dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+				    )
+				RETURN DIVIDE ( [Reconciliation extra-EU export value 2023 USD], WorldUnitValue2023 )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Comtrade side in kt. Format: #,0
+		measure 'Reconciliation Comtrade 2023 kt' =
+				DIVIDE ( [Reconciliation Comtrade 2023 kg], 1000000 )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// IOC side in kg: 3/4 of crop year 2022/23 world exports + 1/4 of 2023/24 (World row, is_total).
+		measure 'Reconciliation IOC 2023 kg' =
+				VAR Exports2223 =
+				    CALCULATE ( SUM ( fact_balance[exports_kg] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), REMOVEFILTERS ( dim_crop_year ), fact_balance[is_total] = TRUE (), dim_crop_year[crop_year] = "2022/23" )
+				VAR Exports2324 =
+				    CALCULATE ( SUM ( fact_balance[exports_kg] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), REMOVEFILTERS ( dim_crop_year ), fact_balance[is_total] = TRUE (), dim_crop_year[crop_year] = "2023/24" )
+				RETURN 0.75 * Exports2223 + 0.25 * Exports2324
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// IOC side in kt. Format: #,0
+		measure 'Reconciliation IOC 2023 kt' =
+				DIVIDE ( [Reconciliation IOC 2023 kg], 1000000 )
+			formatString: #,0
+			displayFolder: 10 Page 3
+
+		/// Difference = Comtrade / IOC - 1. Positive: Comtrade implies more oil than the IOC balance shows. BLANK if either side is blank
+		/// (never -100%). Format: 0.0%
+		measure 'Reconciliation difference %' =
+				VAR Comtrade = [Reconciliation Comtrade 2023 kg]
+				VAR Ioc = [Reconciliation IOC 2023 kg]
+				RETURN IF ( NOT ISBLANK ( Comtrade ) && NOT ISBLANK ( Ioc ), DIVIDE ( Comtrade, Ioc ) - 1 )
+			formatString: 0.0%
+			displayFolder: 10 Page 3
+
+		/// Pass or fail against the fixed tolerance, as text for a card.
+		measure 'Reconciliation result' =
+				IF (
+				    ISBLANK ( [Reconciliation difference %] ), BLANK (),
+				    IF (
+				        ABS ( [Reconciliation difference %] ) <= [Reconciliation tolerance],
+				        "Within +/-" & FORMAT ( [Reconciliation tolerance], "0%" ),
+				        "Outside +/-" & FORMAT ( [Reconciliation tolerance], "0%" )
+				    )
+				)
+			displayFolder: 10 Page 3

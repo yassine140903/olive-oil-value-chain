@@ -369,3 +369,195 @@ select p.trade_role,
 from cls k join country_p2 p on p.code = k.reporter_code
 where k.flow_code = 'X' and k.year = 2023
 group by p.trade_role order by p.trade_role;
+
+-- =====================================================================================================================
+-- PAGE 3 (M5, D25 / D26): Tunisia, harvest swings and the IOC balances. Independent of the DAX in measures.dax section 10 and of
+-- the Power Query in powerbi/queries/fact_balance.pq: the version choice, the mapping and the drops are re-implemented here.
+-- Reads data/marts/ioc_balance_versions.parquet (uv run python -m oliveoil.ioc) and the Comtrade marts. Crop years run 1 Oct - 30 Sep.
+-- =====================================================================================================================
+
+-- @p3_setup: page-3 helper tables (IOC versions, name mapping, newest version per country and crop year; no output)
+create or replace temp view iocv as select * from read_parquet('data/marts/ioc_balance_versions.parquet');
+-- Name mapping of powerbi/queries/ioc_country_map.pq. Keep identical. entity_type: country, eu, world, group. Codes are dim_country codes.
+create or replace temp table ioc_map as
+select * from (values
+    ('Albania', 8, 'country'), ('Algeria', 12, 'country'), ('Argentina', 32, 'country'), ('Australia', 36, 'country'),
+    ('Azerbaijan', 31, 'country'), ('Bosnia and Herzegovina', 70, 'country'), ('Brazil', 76, 'country'), ('Canada', 124, 'country'),
+    ('Chile', 152, 'country'), ('China', 156, 'country'), ('Croatia', 191, 'country'), ('Egypt', 818, 'country'),
+    ('Georgia', 268, 'country'), ('Iran', 364, 'country'), ('Iraq', 368, 'country'), ('Israel', 376, 'country'),
+    ('Japan', 392, 'country'), ('Jordan', 400, 'country'), ('Lebanon', 422, 'country'), ('Libya', 434, 'country'),
+    ('Mexico', 484, 'country'), ('Montenegro', 499, 'country'), ('Morocco', 504, 'country'), ('Norway', 579, 'country'),
+    ('Palestine', 275, 'country'), ('Russia', 643, 'country'), ('Saudi Arabia', 682, 'country'), ('Switzerland', 757, 'country'),
+    ('Syria', 760, 'country'), ('Taiwan', 490, 'country'), ('Tunisia', 788, 'country'), (chr(84) || chr(252) || 'rkiye', 792, 'country'),
+    ('USA', 842, 'country'), ('Uruguay', 858, 'country'), ('Uzbekistan', 860, 'country'),
+    ('EU', 97, 'eu'), ('World', 0, 'world'),
+    ('Other countries', null, 'group'), ('Other producing countries', null, 'group'), ('Other non-producing countries', null, 'group')
+) as t(country_ioc, country_code, entity_type);
+-- Newest version per country x crop year (row level): latest published_date, on a tie the lower source_priority (HO-W) wins.
+create or replace temp table ioc_pick as
+select country_ioc, crop_year, source_file, published_date, status
+from (
+    select distinct country_ioc, crop_year, source_file, published_date, source_priority, status from iocv
+) s
+qualify row_number() over (partition by country_ioc, crop_year order by published_date desc, source_priority asc) = 1;
+-- The PDF residual "Other countries" is dropped: HO-W lists those countries in detail, keeping both would count them twice.
+-- Wide table, one row per country x crop year, kt: this is fact_balance.
+create or replace temp table bal as
+select v.country_ioc, m.country_code, m.entity_type, v.crop_year, cast(left(v.crop_year, 4) as integer) as start_year,
+       p.source_file, p.published_date, p.status,
+       max(v.value_kt) filter (where v.indicator = 'P') as production_kt,
+       max(v.value_kt) filter (where v.indicator = 'I') as imports_kt,
+       max(v.value_kt) filter (where v.indicator = 'E') as exports_kt,
+       max(v.value_kt) filter (where v.indicator = 'C') as consumption_kt
+from iocv v
+join ioc_pick p on p.country_ioc = v.country_ioc and p.crop_year = v.crop_year and p.source_file = v.source_file
+join ioc_map m on m.country_ioc = v.country_ioc
+where v.country_ioc <> 'Other countries'
+group by all;
+
+-- @p3_dedup: Version choice: rows of fact_balance by source file after keeping the newest version per country and crop year
+--   HO-W wins every year it covers: it is the newest file and wins the tie with PDF 122. The PDF residual "Other countries" is counted apart.
+select (select count(*) from bal) as fact_balance_rows,
+       (select count(*) from bal where source_file = 'HO-W.xls') as rows_from_how,
+       (select count(*) from bal where source_file <> 'HO-W.xls') as rows_from_pdf,
+       (select count(*) from (select distinct country_ioc, crop_year, source_file from iocv)) as country_year_source_rows_before,
+       (select count(*) from (select distinct country_ioc, crop_year, source_file from iocv where country_ioc = 'Other countries')) as pdf_residual_rows_dropped,
+       (select count(*) from (select country_ioc, crop_year from bal group by all having count(*) > 1)) as duplicate_grain_rows;
+
+-- @p3_unmapped: Names in the versions file with no entry in the mapping (must be empty)
+select distinct country_ioc from iocv where country_ioc not in (select country_ioc from ioc_map);
+
+-- @p3_tunisia_revisions: Tunisia across published versions (why the newest version matters): production 2022/23 and exports 2024/25
+select source_file, published_date, status, crop_year, indicator, value_kt
+from iocv
+where country_ioc = 'Tunisia' and ((crop_year = '2022/23' and indicator = 'P') or (crop_year = '2024/25' and indicator = 'E'))
+order by crop_year, published_date, source_priority;
+
+-- @p3_tunisia_balance: Tunisia balance per crop year in kt after the newest-version rule, with the harvest change
+--   `harvest_change_pct` = [Tunisia harvest change %] = production / previous crop year production - 1. 2025/26 is an estimate (greyed, left out of volatility and gauge).
+select crop_year, status, source_file, production_kt, imports_kt, exports_kt, consumption_kt,
+       production_kt / nullif(lag(production_kt) over (order by start_year), 0) - 1 as harvest_change_pct
+from bal where country_ioc = 'Tunisia' order by start_year;
+
+-- @p3_world_production: World production (the World row, flagged is_total), the anchors of D26
+select crop_year, status, source_file, production_kt as world_production_kt, imports_kt as world_imports_kt, exports_kt as world_exports_kt, consumption_kt as world_consumption_kt
+from bal where entity_type = 'world' order by start_year;
+
+-- @p3_volatility: Tunisia harvest volatility, crop years 2012/13 to 2024/25 (the estimate 2025/26 is left out)
+--   `sd_kt` = sample standard deviation (n - 1) = [Tunisia harvest SD], `cv` = [Tunisia harvest CV] = sd / mean.
+select count(*) as n_harvests, min(production_kt) as min_kt, max(production_kt) as max_kt, avg(production_kt) as mean_kt,
+       stddev_samp(production_kt) as sd_kt, stddev_samp(production_kt) / avg(production_kt) as cv
+from bal where country_ioc = 'Tunisia' and start_year between 2012 and 2024;
+
+-- @p3_gauge: Gauge: Tunisia 2023/24 (default, final) against the mean of the previous 10 harvests (2013/14 to 2022/23)
+select '2023/24' as crop_year,
+       (select production_kt from bal where country_ioc = 'Tunisia' and start_year = 2023) as gauge_value_kt,
+       (select avg(production_kt) from bal where country_ioc = 'Tunisia' and start_year between 2013 and 2022) as gauge_target_kt,
+       (select count(production_kt) from bal where country_ioc = 'Tunisia' and start_year between 2013 and 2022) as n_previous_harvests,
+       (select production_kt from bal where country_ioc = 'Tunisia' and start_year = 2023)
+         / (select avg(production_kt) from bal where country_ioc = 'Tunisia' and start_year between 2013 and 2022) - 1 as vs_target_pct;
+
+-- @p3_components: No double count: listed countries + EU + residual groups against the World row, per crop year (production and exports)
+--   `diff_*` = components minus World, rounding only. The EU row is one component next to the countries (its members are not listed).
+select crop_year,
+       sum(production_kt) filter (where entity_type <> 'world') as components_production_kt, sum(production_kt) filter (where entity_type = 'world') as world_production_kt,
+       sum(production_kt) filter (where entity_type <> 'world') - sum(production_kt) filter (where entity_type = 'world') as diff_production_kt,
+       sum(exports_kt) filter (where entity_type <> 'world') as components_exports_kt, sum(exports_kt) filter (where entity_type = 'world') as world_exports_kt,
+       sum(exports_kt) filter (where entity_type <> 'world') - sum(exports_kt) filter (where entity_type = 'world') as diff_exports_kt
+from bal group by crop_year order by crop_year;
+
+-- @p3_matrix: Matrix: production by crop year (kt) for EU, World and the ten countries with the biggest 2023/24 harvest; the estimate year is greyed
+--   EU members are inside the EU row and never listed beside it.
+with top as (
+    select country_ioc from bal where entity_type = 'country' and start_year = 2023 order by production_kt desc nulls last limit 10
+)
+select b.country_ioc, b.entity_type,
+       max(b.production_kt) filter (where b.start_year = 2021) as "2021/22",
+       max(b.production_kt) filter (where b.start_year = 2022) as "2022/23",
+       max(b.production_kt) filter (where b.start_year = 2023) as "2023/24",
+       max(b.production_kt) filter (where b.start_year = 2024) as "2024/25 (prov.)",
+       max(b.production_kt) filter (where b.start_year = 2025) as "2025/26 (estimate)"
+from bal b where b.entity_type in ('eu', 'world') or b.country_ioc in (select country_ioc from top)
+group by b.country_ioc, b.entity_type
+order by b.entity_type = 'world' desc, b.entity_type = 'eu' desc, max(b.production_kt) filter (where b.start_year = 2023) desc;
+
+-- @p3_mirror_gap: Mirror gap 2023, HS 1509: importers' reported purchases from Tunisia against Tunisia's reported exports
+--   `mirror_usd` = [Mirror imports from Tunisia 2023 USD] (importers' own import reports, flow M, partner Tunisia, World rows and self-trade excluded),
+--   `reported_usd` = [Tunisia reported exports 2023 USD], `mirror_gap_pct` = [Mirror gap % 2023] = mirror / reported - 1 (negative: importers record less than Tunisia ships).
+--   Exports are valued FOB and imports CIF (D20), so freight would push the gap up; a large negative gap points to missing or misrouted reports.
+with m as (
+    select sum(b.value_usd) as mirror_usd, count(distinct b.reporter_code) as n_importers
+    from fb b join dcom c using (commodity_code)
+    where c.heading = '1509' and b.flow_code = 'M' and b.partner_code = 788 and b.reporter_code <> 788 and b.partner_code <> 0 and b.year = 2023
+), r as (
+    select sum(f.value_usd) as reported_usd
+    from fw f join dcom c using (commodity_code)
+    where c.heading = '1509' and f.flow_code = 'X' and f.reporter_code = 788 and f.year = 2023
+)
+select r.reported_usd, m.mirror_usd, m.n_importers, m.mirror_usd / r.reported_usd - 1 as mirror_gap_pct from m, r;
+
+-- @p3_shares: Tunisia share of world export dollars and of kilos, HS 1509 exports, 2012-2025 (D19 class, D23 implied volume)
+--   `share_value_pct` = [Tunisia share of world export value]. `tunisia_export_volume_kg` = [Tunisia export kg]: Tunisia's own implied volume (value / its unit value)
+--   ONLY when its D9 class is reported (D19/D24: UN-estimated weight, 2024, is circular and left out), the labelled mirror estimate in 2023 only
+--   (value / mirror unit value, D24), otherwise blank. The world volume keeps counting estimated weights (D19/D23).
+--   `world_implied_volume_kg` = [Implied volume kg] of all reporters (D23). `share_kilos_pct` = [Tunisia share of world export kilos].
+with w as (
+    select year, sum(total_value) as world_value,
+           sum(total_value) / nullif(sum(weighted_value) filter (where class in ('reported','estimated'))
+                                     / nullif(sum(weight_kg) filter (where class in ('reported','estimated')), 0), 0) as world_implied_volume_kg
+    from cls where flow_code = 'X' group by year
+), t as (
+    select k.year, k.total_value as tunisia_value, k.class as tunisia_class,
+           case when k.class = 'reported' then k.total_value / nullif(k.weighted_value / nullif(k.weight_kg, 0), 0)
+                when k.year = 2023 and m.mirror_uv_usd_per_kg is not null then k.total_value / m.mirror_uv_usd_per_kg end as tunisia_export_volume_kg,
+           case when k.class = 'reported' then 'own weight (reported)'
+                when k.year = 2023 and m.mirror_uv_usd_per_kg is not null then 'estimate: mirror (D24)'
+                when k.class = 'estimated' then 'left out: UN-estimated weight (D19)' else 'no usable weight' end as tunisia_kilos_source
+    from cls k left join mirror m on m.origin_code = k.reporter_code and m.year = k.year
+    where k.flow_code = 'X' and k.reporter_code = 788
+)
+select w.year, t.tunisia_value as tunisia_value_usd, w.world_value as world_value_usd, t.tunisia_value / w.world_value as share_value_pct,
+       t.tunisia_class, t.tunisia_export_volume_kg, t.tunisia_kilos_source, w.world_implied_volume_kg, t.tunisia_export_volume_kg / w.world_implied_volume_kg as share_kilos_pct
+from w left join t using (year) order by w.year;
+
+-- @p3_reconciliation: D26 reconciliation (computed once): Comtrade 2023 implied volume without intra-EU trade against IOC world exports, tolerance +/-10%
+--   against 3/4 of IOC 2022/23 plus 1/4 of 2023/24 world exports (calendar 2023 = Jan-Sep in crop year 2022/23, Oct-Dec in 2023/24).
+--   Intra-EU = bilateral 2023 exports (exporters' reports, flow X) with both reporter and partner in the EU27 list of dim_country.pq, partner World and self-trade excluded.
+--   Tolerance +/-10%, fixed before computing; the result is reported as it comes out. It assumes even monthly trade; whether IOC balances include pomace oil is unknown.
+with v as (
+    select sum(value_usd) as world_value_usd from fw join dcom c using (commodity_code) where c.heading = '1509' and flow_code = 'X' and year = 2023
+), i as (
+    select sum(b.value_usd) as intra_eu_value_usd
+    from fb b join dcom c using (commodity_code)
+    where c.heading = '1509' and b.flow_code = 'X' and b.year = 2023 and b.partner_code <> 0 and b.reporter_code <> b.partner_code
+      and b.reporter_code in (select code from eu27) and b.partner_code in (select code from eu27)
+), u as (
+    select sum(weighted_value) filter (where class in ('reported','estimated')) / sum(weight_kg) filter (where class in ('reported','estimated')) as world_uv_usd_per_kg
+    from cls where flow_code = 'X' and year = 2023
+), ioc as (
+    select (select exports_kt from bal where entity_type = 'world' and start_year = 2022) as ioc_exports_2022_23_kt,
+           (select exports_kt from bal where entity_type = 'world' and start_year = 2023) as ioc_exports_2023_24_kt
+), r as (
+    select v.world_value_usd, i.intra_eu_value_usd, v.world_value_usd - i.intra_eu_value_usd as extra_eu_value_usd, u.world_uv_usd_per_kg,
+           (v.world_value_usd - i.intra_eu_value_usd) / u.world_uv_usd_per_kg as comtrade_implied_volume_kg,
+           ioc.ioc_exports_2022_23_kt, ioc.ioc_exports_2023_24_kt,
+           0.75 * ioc.ioc_exports_2022_23_kt + 0.25 * ioc.ioc_exports_2023_24_kt as ioc_calendar_2023_kt
+    from v, i, u, ioc
+)
+select world_value_usd, intra_eu_value_usd, extra_eu_value_usd, world_uv_usd_per_kg, comtrade_implied_volume_kg,
+       ioc_exports_2022_23_kt, ioc_exports_2023_24_kt, ioc_calendar_2023_kt,
+       comtrade_implied_volume_kg / 1e6 / ioc_calendar_2023_kt - 1 as difference_pct,
+       cast(0.10 as double) as tolerance_pct,
+       case when abs(comtrade_implied_volume_kg / 1e6 / ioc_calendar_2023_kt - 1) <= 0.10 then 'PASS: within tolerance' else 'FAIL: outside tolerance' end as result
+from r;
+
+-- @p3_reconciliation_context: Context only, NOT a second test: the same comparison with the intra-EU part taken from importers' reports (flow M), and with intra-EU trade left in
+--   The tolerance test is the single result above. This table only shows how much the intra-EU removal matters and how much the choice of side moves the number.
+with v as (select sum(value_usd) as w from fw join dcom c using (commodity_code) where c.heading = '1509' and flow_code = 'X' and year = 2023),
+u as (select sum(weighted_value) filter (where class in ('reported','estimated')) / sum(weight_kg) filter (where class in ('reported','estimated')) as uv from cls where flow_code = 'X' and year = 2023),
+x as (select sum(b.value_usd) as s from fb b join dcom c using (commodity_code) where c.heading = '1509' and b.flow_code = 'X' and b.year = 2023 and b.partner_code <> 0 and b.reporter_code <> b.partner_code and b.reporter_code in (select code from eu27) and b.partner_code in (select code from eu27)),
+m as (select sum(b.value_usd) as s from fb b join dcom c using (commodity_code) where c.heading = '1509' and b.flow_code = 'M' and b.year = 2023 and b.partner_code <> 0 and b.reporter_code <> b.partner_code and b.reporter_code in (select code from eu27) and b.partner_code in (select code from eu27)),
+ioc as (select 0.75 * (select exports_kt from bal where entity_type = 'world' and start_year = 2022) + 0.25 * (select exports_kt from bal where entity_type = 'world' and start_year = 2023) as kt)
+select 'intra-EU removed with exporters reports (the test above)' as variant, ((v.w - x.s) / u.uv / 1e6) / ioc.kt - 1 as difference_pct from v, u, x, ioc
+union all select 'intra-EU removed with importers reports', ((v.w - m.s) / u.uv / 1e6) / ioc.kt - 1 from v, u, m, ioc
+union all select 'intra-EU trade left in', (v.w / u.uv / 1e6) / ioc.kt - 1 from v, u, ioc;

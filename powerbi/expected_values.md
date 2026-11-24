@@ -442,3 +442,181 @@ Export unit value by dim_country[trade_role], 2023, HS 1509: group unit value pe
 | Bulk origin | 3 | 2 | 1,989.9 | 4.88 |
 | Other | 114 | 103 | 3,334.1 | 6.24 |
 | Producer and hub | 1 | 1 | 4,342.9 | 6.57 |
+
+# Expected values for page 3 (M5): Tunisia and the IOC balances
+
+Computed by the `p3_*` blocks of `powerbi/reference/expected.sql` from `data/marts/ioc_balance_versions.parquet` (`uv run python -m oliveoil.ioc`) and the Comtrade marts, without DAX and without Power Query: the version choice, the name mapping and the drops are re-implemented in SQL. IOC figures are in 1,000 tonnes (kt), crop years 1 October to 30 September. Tunisia anchors (D26): production 2012/13 to 2024/25 = 220, 70, 340, 140, 100, 325, 140, 440, 140, 240, 217, 220, 340; mean 225.5, sample SD 109.7; world production 2022/23 2,760, 2023/24 2,589, 2024/25 3,572; gauge 2023/24 = 220 against 215.2.
+
+## Version choice: rows of fact_balance by source file after keeping the newest version per country and crop year
+
+Version choice of `fact_balance.pq`: the newest version per country and crop year (latest `published_date`, on a tie HO-W). `rows_from_pdf` is 0 because HO-W (2025-12-19) is at least as new as every PDF and wins the tie with PDF 122 (same date). The PDF residual 'Other countries' is dropped (HO-W lists those countries in detail). `duplicate_grain_rows` must be 0.
+
+| fact_balance_rows | rows_from_how | rows_from_pdf | country_year_source_rows_before | pdf_residual_rows_dropped | duplicate_grain_rows |
+|---|---|---|---|---|---|
+| 500 | 500 | 0 | 812 | 12 | 0 |
+
+## Names in the versions file with no entry in the mapping (must be empty)
+
+Names in `ioc_balance_versions.parquet` that `ioc_country_map.pq` does not list. Must be empty (Power Query stops the refresh otherwise).
+
+| country_ioc |
+|---|
+
+## Tunisia across published versions (why the newest version matters): production 2022/23 and exports 2024/25
+
+Tunisia across the published versions: production 2022/23 was 180, 180, then 217 (1,000 t); exports 2024/25 were 310 (estimate), 275 (provisional, PDF 122 and HO-W). Only the newest version reaches `fact_balance`.
+
+| source_file | published_date | status | crop_year | indicator | value_kt |
+|---|---|---|---|---|---|
+| 116-HO-2022.pdf | 2022-12-15 | Estimated | 2022/23 | P | 180.000 |
+| 118-HO-2023.pdf | 2023-12-13 | Provisional | 2022/23 | P | 180.000 |
+| 120-HO-2024.pdf | 2024-12-16 | Final | 2022/23 | P | 217.000 |
+| HO-W.xls | 2025-12-19 | Final | 2022/23 | P | 217.000 |
+| 120-HO-2024.pdf | 2024-12-16 | Estimated | 2024/25 | E | 310.000 |
+| HO-W.xls | 2025-12-19 | Provisional | 2024/25 | E | 275.000 |
+| 122-HO-2025.pdf | 2025-12-19 | Provisional | 2024/25 | E | 275.000 |
+
+## Tunisia balance per crop year in kt after the newest-version rule, with the harvest change
+
+Table / matrix: Tunisia balance after the newest-version rule, kt (1,000 t). `harvest_change_pct` = [Tunisia harvest change %]. 2024/25 is provisional, 2025/26 an estimate (greyed; not in volatility or gauge).
+
+| crop_year | status | source_file | production_kt | imports_kt | exports_kt | consumption_kt | harvest_change_pct (%) |
+|---|---|---|---|---|---|---|---|
+| 2012/13 | Final | HO-W.xls | 220.000 | 0.000 | 170.000 | 40.000 |  |
+| 2013/14 | Final | HO-W.xls | 70.000 | 0.000 | 58.000 | 37.000 | -68.18% |
+| 2014/15 | Final | HO-W.xls | 340.000 | 0.000 | 304.000 | 30.000 | 385.71% |
+| 2015/16 | Final | HO-W.xls | 140.000 | 0.000 | 102.500 | 35.000 | -58.82% |
+| 2016/17 | Final | HO-W.xls | 100.000 | 0.000 | 89.500 | 21.000 | -28.57% |
+| 2017/18 | Final | HO-W.xls | 325.000 | 0.000 | 205.000 | 40.000 | 225.00% |
+| 2018/19 | Final | HO-W.xls | 140.000 | 0.000 | 160.000 | 40.000 | -56.92% |
+| 2019/20 | Final | HO-W.xls | 440.000 | 0.000 | 355.000 | 38.000 | 214.29% |
+| 2020/21 | Final | HO-W.xls | 140.000 | 0.000 | 205.000 | 30.000 | -68.18% |
+| 2021/22 | Final | HO-W.xls | 240.000 | 0.000 | 187.000 | 30.000 | 71.43% |
+| 2022/23 | Final | HO-W.xls | 217.000 | 0.000 | 198.500 | 30.000 | -9.58% |
+| 2023/24 | Final | HO-W.xls | 220.000 | 0.000 | 199.500 | 30.000 | 1.38% |
+| 2024/25 | Provisional | HO-W.xls | 340.000 | 0.000 | 275.000 | 45.000 | 54.55% |
+| 2025/26 | Estimated | HO-W.xls | 450.000 | 0.000 | 300.000 | 50.000 | 32.35% |
+
+## World production (the World row, flagged is_total), the anchors of D26
+
+The World row of the IOC (`is_total`): world balances, kt. `[Reconciliation IOC 2023 kt]` reads its exports. D26 anchors: production 2022/23 2,760, 2023/24 2,589, 2024/25 3,572.
+
+| crop_year | status | source_file | world_production_kt | world_imports_kt | world_exports_kt | world_consumption_kt |
+|---|---|---|---|---|---|---|
+| 2012/13 | Final | HO-W.xls | 2,401.500 | 853.000 | 843.000 | 2,989.000 |
+| 2013/14 | Final | HO-W.xls | 3,252.000 | 779.500 | 785.000 | 3,075.500 |
+| 2014/15 | Final | HO-W.xls | 2,458.000 | 920.500 | 929.000 | 2,916.000 |
+| 2015/16 | Final | HO-W.xls | 3,176.500 | 790.500 | 788.500 | 2,979.500 |
+| 2016/17 | Final | HO-W.xls | 2,561.500 | 781.500 | 782.500 | 2,726.000 |
+| 2017/18 | Final | HO-W.xls | 3,379.000 | 943.000 | 944.500 | 3,039.000 |
+| 2018/19 | Final | HO-W.xls | 3,304.000 | 975.000 | 969.000 | 3,093.000 |
+| 2019/20 | Final | HO-W.xls | 3,269.000 | 1,240.000 | 1,240.000 | 3,268.500 |
+| 2020/21 | Final | HO-W.xls | 3,019.500 | 1,146.500 | 1,146.500 | 3,175.500 |
+| 2021/22 | Final | HO-W.xls | 3,414.500 | 1,177.500 | 1,177.500 | 3,328.000 |
+| 2022/23 | Final | HO-W.xls | 2,760.000 | 1,084.000 | 1,084.000 | 2,859.000 |
+| 2023/24 | Final | HO-W.xls | 2,589.000 | 1,041.500 | 1,041.500 | 2,788.500 |
+| 2024/25 | Provisional | HO-W.xls | 3,572.000 | 1,197.500 | 1,302.500 | 3,215.000 |
+| 2025/26 | Estimated | HO-W.xls | 3,440.000 | 1,227.000 | 1,297.000 | 3,248.000 |
+
+## Tunisia harvest volatility, crop years 2012/13 to 2024/25 (the estimate 2025/26 is left out)
+
+Cards: [Tunisia harvest mean], [Tunisia harvest SD] (sample, n - 1), [Tunisia harvest CV] over the 13 crop years 2012/13 to 2024/25 (2025/26 is an estimate and left out).
+
+| n_harvests | min_kt | max_kt | mean_kt | sd_kt | cv |
+|---|---|---|---|---|---|
+| 13 | 70.000 | 440.000 | 225.538 | 109.672 | 0.486 |
+
+## Gauge: Tunisia 2023/24 (default, final) against the mean of the previous 10 harvests (2013/14 to 2022/23)
+
+Gauge: [Tunisia gauge value] (production of the crop year in view; default 2023/24, final) against [Tunisia gauge target] (mean of the previous 10 harvests, 2013/14 to 2022/23). `vs_target_pct` = [Tunisia gauge vs target %].
+
+| crop_year | gauge_value_kt | gauge_target_kt | n_previous_harvests | vs_target_pct (%) |
+|---|---|---|---|---|
+| 2023/24 | 220.000 | 215.200 | 10 | 2.23% |
+
+## No double count: listed countries + EU + residual groups against the World row, per crop year (production and exports)
+
+No double count: all rows except World add up to the World row of the same crop year (EU is one row, its members are not listed). Differences are rounding only. This is what [Production kt] etc. rely on when they sum 'country' rows only.
+
+| crop_year | components_production_kt | world_production_kt | diff_production_kt | components_exports_kt | world_exports_kt | diff_exports_kt |
+|---|---|---|---|---|---|---|
+| 2012/13 | 2,401.500 | 2,401.500 | 0.000 | 843.000 | 843.000 | 0.000 |
+| 2013/14 | 3,252.000 | 3,252.000 | 0.000 | 785.000 | 785.000 | 0.000 |
+| 2014/15 | 2,458.000 | 2,458.000 | 0.000 | 929.000 | 929.000 | 0.000 |
+| 2015/16 | 3,176.500 | 3,176.500 | 0.000 | 788.500 | 788.500 | 0.000 |
+| 2016/17 | 2,561.500 | 2,561.500 | 0.000 | 782.500 | 782.500 | 0.000 |
+| 2017/18 | 3,379.000 | 3,379.000 | 0.000 | 944.500 | 944.500 | 0.000 |
+| 2018/19 | 3,304.000 | 3,304.000 | 0.000 | 969.000 | 969.000 | 0.000 |
+| 2019/20 | 3,269.000 | 3,269.000 | 0.000 | 1,240.000 | 1,240.000 | 0.000 |
+| 2020/21 | 3,019.500 | 3,019.500 | 0.000 | 1,146.500 | 1,146.500 | 0.000 |
+| 2021/22 | 3,414.500 | 3,414.500 | 0.000 | 1,177.500 | 1,177.500 | 0.000 |
+| 2022/23 | 2,760.000 | 2,760.000 | 0.000 | 1,084.000 | 1,084.000 | 0.000 |
+| 2023/24 | 2,589.000 | 2,589.000 | 0.000 | 1,041.500 | 1,041.500 | 0.000 |
+| 2024/25 | 3,572.000 | 3,572.000 | 0.000 | 1,302.500 | 1,302.500 | 0.000 |
+| 2025/26 | 3,440.000 | 3,440.000 | 0.000 | 1,297.000 | 1,297.000 | 0.000 |
+
+## Matrix: production by crop year (kt) for EU, World and the ten countries with the biggest 2023/24 harvest; the estimate year is greyed
+
+Matrix: [Production kt] by crop year for EU, World and the ten biggest 2023/24 producers (kt). 2025/26 is an estimate (greyed in the report).
+
+| country_ioc | entity_type | 2021/22 | 2022/23 | 2023/24 | 2024/25 (prov.) | 2025/26 (estimate) |
+|---|---|---|---|---|---|---|
+| World | world | 3,414.500 | 2,760.000 | 2,589.000 | 3,572.000 | 3,440.000 |
+| EU | eu | 2,271.500 | 1,392.000 | 1,549.000 | 2,110.000 | 2,056.000 |
+| Tunisia | country | 240.000 | 217.000 | 220.000 | 340.000 | 450.000 |
+| Türkiye | country | 235.000 | 451.000 | 215.000 | 505.000 | 290.000 |
+| Syria | country | 105.000 | 134.000 | 122.000 | 105.000 | 95.000 |
+| Morocco | country | 190.000 | 107.000 | 106.000 | 90.000 | 160.000 |
+| Algeria | country | 94.500 | 75.500 | 64.000 | 85.000 | 75.500 |
+| Egypt | country | 48.500 | 49.500 | 52.000 | 45.000 | 50.000 |
+| Argentina | country | 33.000 | 32.000 | 43.000 | 33.000 | 23.000 |
+| Saudi Arabia | country | 5.000 | 29.500 | 32.000 | 30.000 | 34.000 |
+| Albania | country | 16.500 | 29.000 | 28.500 | 25.000 | 25.500 |
+| Jordan | country | 23.500 | 25.500 | 25.000 | 36.000 | 23.500 |
+
+## Mirror gap 2023, HS 1509: importers' reported purchases from Tunisia against Tunisia's reported exports
+
+Card: [Mirror gap % 2023]. `mirror_usd` = [Mirror imports from Tunisia 2023 USD], `reported_usd` = [Tunisia reported exports 2023 USD] (Tunisia's own export report, HS 1509). Importers' reports record less than Tunisia says it exports (D13 figures: 954.66M against 1,207.6M USD).
+
+| reported_usd (M) | mirror_usd (M) | n_importers | mirror_gap_pct (%) |
+|---|---|---|---|
+| 1,207.6 | 954.7 | 76 | -20.95% |
+
+## Tunisia share of world export dollars and of kilos, HS 1509 exports, 2012-2025 (D19 class, D23 implied volume)
+
+Visual: Tunisia share of world export dollars against kilos, 2012-2025. `share_value_pct` = [Tunisia share of world export value], `share_kilos_pct` = [Tunisia share of world export kilos] = [Tunisia export kg] / [Implied volume kg] (D23). Tunisia kilos use its own weight only when its class is reported, the labelled mirror estimate for 2023 only (D24), and are blank otherwise (2024: UN-estimated weight, left out as in D19/D24; 2025: no data). The world implied volume still counts estimated weights (D23). `tunisia_kilos_source` = [Tunisia kilos source].
+
+| year | tunisia_value_usd (M) | world_value_usd (M) | share_value_pct (%) | tunisia_class | tunisia_export_volume_kg (kt) | tunisia_kilos_source | world_implied_volume_kg (kt) | share_kilos_pct (%) |
+|---|---|---|---|---|---|---|---|---|
+| 2012 | 375.2 | 5,554.9 | 6.75% | reported | 153.2 | own weight (reported) | 1,563.5 | 9.80% |
+| 2013 | 504.6 | 6,678.8 | 7.56% | reported | 151.0 | own weight (reported) | 1,665.0 | 9.07% |
+| 2014 | 285.7 | 7,030.1 | 4.06% | reported | 93.3 | own weight (reported) | 1,659.5 | 5.62% |
+| 2015 | 948.6 | 7,311.3 | 12.97% | reported | 288.5 | own weight (reported) | 1,819.7 | 15.85% |
+| 2016 | 402.5 | 7,316.8 | 5.50% | reported | 108.0 | own weight (reported) | 1,817.6 | 5.94% |
+| 2017 | 406.6 | 8,150.1 | 4.99% | reported | 95.3 | own weight (reported) | 1,755.5 | 5.43% |
+| 2018 | 784.2 | 8,288.2 | 9.46% | reported | 213.8 | own weight (reported) | 1,945.4 | 10.99% |
+| 2019 | 466.5 | 6,911.9 | 6.75% | reported | 163.4 | own weight (reported) | 1,769.9 | 9.23% |
+| 2020 | 814.8 | 7,482.8 | 10.89% | reported | 372.8 | own weight (reported) | 2,433.2 | 15.32% |
+| 2021 | 600.3 | 8,462.8 | 7.09% | reported | 183.5 | own weight (reported) | 2,151.5 | 8.53% |
+| 2022 | 801.1 | 9,710.7 | 8.25% | reported | 208.3 | own weight (reported) | 2,257.9 | 9.23% |
+| 2023 | 1,207.6 | 11,875.5 | 10.17% | missing | 202.8 | estimate: mirror (D24) | 1,824.5 | 11.12% |
+| 2024 | 1,563.6 | 15,294.9 | 10.22% | estimated |  | left out: UN-estimated weight (D19) | 1,795.6 |  |
+| 2025 |  | 11,012.7 |  |  |  |  | 1,754.5 |  |
+
+## D26 reconciliation (computed once): Comtrade 2023 implied volume without intra-EU trade against IOC world exports, tolerance +/-10%
+
+D26 reconciliation, computed once with the tolerance fixed in advance (+/-10%): Comtrade 2023 exports HS 1509 without intra-EU trade as an implied volume (D23) against 3/4 of IOC 2022/23 plus 1/4 of 2023/24 world exports (kt). Measures: [Reconciliation Comtrade 2023 kt], [Reconciliation IOC 2023 kt], [Reconciliation difference %], [Reconciliation result]. Nothing was tuned to pass. Assumes even monthly trade; whether IOC balances include pomace oil is unknown.
+
+| world_value_usd (M) | intra_eu_value_usd (M) | extra_eu_value_usd (M) | world_uv_usd_per_kg (USD/kg) | comtrade_implied_volume_kg (kt) | ioc_exports_2022_23_kt | ioc_exports_2023_24_kt | ioc_calendar_2023_kt | difference_pct (%) | tolerance_pct (%) | result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 11,875.5 | 5,149.0 | 6,726.5 | 6.51 | 1,033.4 | 1,084.000 | 1,041.500 | 1,073.375 | -3.72% | 10.00% | PASS: within tolerance |
+
+## Context only, NOT a second test: the same comparison with the intra-EU part taken from importers' reports (flow M), and with intra-EU trade left in
+
+Context only, not a second test: how much the intra-EU removal and the choice of side (exporters' or importers' reports) move the difference.
+
+| variant | difference_pct (%) |
+|---|---|
+| intra-EU removed with exporters reports (the test above) | -3.72% |
+| intra-EU removed with importers reports | -5.47% |
+| intra-EU trade left in | 69.98% |

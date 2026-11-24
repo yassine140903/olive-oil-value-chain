@@ -1,7 +1,7 @@
 # Presentation notes: olive oil value chain (Power BI)
 
-What to say to the professor, in plain words. Covers **M3 (page 1, global picture)**. M4 (page 2) will be added when it is built.
-Numbers are for the selected year 2023 unless stated; they match `expected_values.md`.
+What to say to the professor, in plain words. Covers **page 1 (M3, global picture)**, **page 2 (M4, price gap)** and **page 3 (M5, Tunisia)**.
+Numbers on pages 1 and 2 are for the selected year 2023 unless stated; they match `expected_values.md`.
 
 ---
 
@@ -11,7 +11,7 @@ Numbers are for the selected year 2023 unless stated; they match `expected_value
 - **Scope:** HS 1509 olive oil only, **exports only** (every trade is reported twice, by seller and buyer: we use the seller's side,
   valued FOB, so nothing is counted twice), nominal USD, UN Comtrade data, 2012-2025.
 - **Main findings:**
-  1. World exports grew from **$9.7bn (2022) to $15.3bn (2024)**, but the **volume stayed flat**: the growth is a **price effect**
+  1. World exports grew from **$9.7bn (2022) to $15.3bn (2024)**, while the estimated **volume fell** (2,258 to 1,796 kt, -20.5%): the growth is a **price effect**
      (droughts in Spain in 2022/23 and 2023/24), not more oil sold.
   2. The price per kg went from about **$4 (2012-2021)** to **$6.51 (2023)** and **$8.52 (2024)**; 2025 (incomplete) suggests it is easing (**$6.28**).
   3. The market is **very concentrated**: the top 10 exporters hold **96%**; Spain alone **36.6%** (41% in 2024).
@@ -40,9 +40,9 @@ UN Comtrade API -> raw files -> dbt (cleans, builds the star schema) -> data/mar
 | `dim_flow` | dimension | export (FOB) / import (CIF) |
 | `dim_year` | dimension | 2012-2025, 2025 flagged incomplete (`2025*`) |
 | `check_bilateral_totals` | QA | proves "World" total = sum of partners for 509 country totals (max gap $0.009) |
-| `_Measures` | holder | empty table that stores the 34 DAX measures |
+| `_Measures` | holder | empty table that stores the DAX measures (89 in the final file) |
 
-9 relationships, all one-to-many, single direction, from each fact to each dimension (`dim_partner` only to the bilateral fact).
+9 relationships on pages 1 and 2 (11 with `fact_balance` and `dim_crop_year`, section 7), all one-to-many, single direction, from each fact to each dimension (`dim_partner` only to the bilateral fact).
 
 **Power Query work to point at (brief 7.1, 7.6):**
 
@@ -58,7 +58,7 @@ UN Comtrade API -> raw files -> dbt (cleans, builds the star schema) -> data/mar
 
 ---
 
-## 3. The DAX measures (34), in plain words
+## 3. The DAX measures of page 1 (34), in plain words
 
 **Key idea: filter context.** A measure is recalculated for every cell of a visual: on the "Spain, 2023" bar it only sees Spain
 2023. That is why ratios are never stored in a column. The page always filters **olive oil (1509)** and **exports (X)**.
@@ -148,7 +148,7 @@ Page filters: `heading = 1509`, `flow_code = X`. Layout 1920 x 1080.
 | C2 | Card: growth | **+22.0%** | like-for-like; hover shows the naive +22.3% and 107 countries compared. 2025: -19.2% vs naive -28.0% |
 | C3 | Card: unit value | **$6.51/kg** | average price from trustworthy countries only (2024: $8.52) |
 | C4 | Card: coverage | **66.2% / 21.8% / 12.0%** | share of value with reported / estimated / missing weight: how much to trust C3 and V1 |
-| V1 | Columns + line, 2012-2025 | bars = USD, gold line = implied volume (kt), 2025 grey | **value rose ($9.7bn to $15.3bn, 2022-2024) while volume stayed flat: a price effect.** 2020 volume peak = low price that year ($3.08/kg) |
+| V1 | Columns + line, 2012-2025 | bars = USD, gold line = implied volume (kt), 2025 grey | **value rose ($9.7bn to $15.3bn, 2022-2024) while estimated volume fell 20.5%: a price effect.** 2020 volume peak = low price that year ($3.08/kg) |
 | V2 | Line, 2012-2025 | unit value, lone grey dot for 2025 | stable about $4/kg for ten years, then the drought spike: $6.51 (2023), $8.52 (2024); 2025 ($6.28) provisional, not joined |
 | V3 | Bar chart, top 10 | Spain 36.6%, Italy 18.6%, Greece 10.6%, Tunisia 10.2%, Portugal 9.9% | concentrated market: top 10 = 96%; follows the slicer (Spain 41% in 2024) |
 | V4 | Treemap, 2023 top 15 | box size = export value; Spain $4.34bn, Italy $2.21bn | same story visually; Spain is almost Italy + Greece + Tunisia. (The filled map is retired in this Power BI release, so the planned treemap fallback is used) |
@@ -192,8 +192,8 @@ sellers, and what each paid per kg for the same grade in the same year. In short
 ### 6.1 The finding (D8, D24)
 
 - **Question:** does Tunisian (bulk-origin) oil sell for less than Italian and Spanish oil, and is it a "large multiple"?
-- **Answer:** **no multiple, but a steady discount.** Italy's export price is **1.3 to 2.0 times** Tunisia's (2012-2022), never 2 or
-  more. Tunisian oil sells at a **25 to 50% discount**; in the 2023 price spike it was at the low end (**23%**, estimate).
+- **Answer:** **no multiple, but a persistent discount.** Italy's export price is **1.3 to 2.0 times** Tunisia's (2012-2022), never 2 or
+  more. Tunisian oil sells at a **22 to 49% discount** (2012-2022); in the 2023 price spike it was at the low end (**23%**, estimate).
 - **At the same border, same grade** (extra virgin, 2023): the USA paid **$5.71/kg** for Tunisian oil vs **$6.96** for Italian:
   **18% cheaper**. Same picture in Brazil, New Zealand, Switzerland, Spain; Canada is the exception (Tunisian slightly dearer).
 - **Where Tunisian oil goes (2023):** **69% to EU Mediterranean** countries (mainly Italy and Spain, which bottle and re-export)
@@ -291,8 +291,88 @@ Extending B1/B2 to other years would need bilateral pulls for more years (a pipe
 
 ---
 
-## 7. Next (to be added)
+## 7. Page 3 (M5): "Tunisia: harvest swings and who buys the oil"
 
-- **Page 3 (M5):** Tunisia drill-down from IOC balance sheets (production, volatility, crop-year boundary, mirror gap), with a gauge and a matrix.
+### 7.1 The story in one minute
+
+- **Pages 1 and 2 show what is traded; page 3 adds what is produced** (International Olive Council, IOC).
+- **The harvest swings a lot:** from 70 to 440 thousand tonnes (kt) between 2012/13 and 2024/25. Average **225.5 kt**, standard
+  deviation **109.7 kt**, so a typical swing is about **half the average harvest**. Direction flips in 9 of 11 chances. This pattern
+  fits alternate bearing of olive trees; the data does not prove the cause.
+- **Few buyers (2023):** Spain $483M (40%), Italy $302M (25%), USA $221M (18%): **83% together**.
+- **More kilos than dollars:** in every usable year (2012-2023) Tunisia's share of world export kilos is above its share of dollars
+  (2022: 9.2% of kilos, 8.3% of dollars). 2023 is an estimate; 2024 and 2025 have no kilos. Same direction as page 2's discount.
+- **The records do not agree:** in 2023 Tunisia reports $1,207.6M of exports, 76 importers report $954.7M: **-20.9%**. Imports (CIF)
+  should normally be higher, so freight does not explain the gap. We show it and do not claim a cause.
+- **Independent check:** our Comtrade export volume, without intra-EU trade, is **3.7% below** the IOC figure.
+
+### 7.2 The data (say it if asked)
+
+| Question | Answer |
+|---|---|
+| Source | IOC `HO-W.xls` (Nov 2025 edition) and four IOC PDFs (2022 to 2025), saved unchanged in `data/raw/ioc` |
+| Why PDFs if the table has everything? | they prove the figures are **revised**: Tunisia's 2022/23 harvest was 180, 180, then **217** kt; 2024/25 exports 310, then **275** |
+| Grain of `fact_balance` | one row per country and crop year (500 rows, newest version only) |
+| `dim_crop_year` | 1 October to 30 September. **Not linked to the calendar year table**: a harvest year crosses two calendar years |
+| Two traps avoided | the EU row and its members must not be added (2023/24: 4,096 kt summed against the real 2,589); IOC EU trade is extra-EU only |
+| Did the crop year boundary move to September? | **No evidence for olive oil.** All 12 IOC tables (2020/21-2025/26) say 1 October to 30 September. September is the start for table olives |
+
+### 7.3 Power Query work added
+
+| Step in `fact_balance` | What it does |
+|---|---|
+| `MergeNameMap`, `AssertAllNamesMapped` | IOC names to country codes; an unknown name stops the refresh |
+| `DropPdfResidual` | drops the PDFs' "Other countries" line, which HO-W gives in detail (would double count) |
+| `NewestRankPerKey`, `KeepNewestVersion` | **the duplicate removal**: the same country and year published several times, keep the newest (812 country-year-file rows become 500, including 12 dropped residual rows) |
+| `PivotIndicators`, kg columns | four columns: production, imports, exports, consumption; 1 kt = 1,000,000 kg |
+| guards | unique grain, one World row per year, estimates flagged |
+
+All 500 rows come from HO-W, which is the newest; the PDFs are the history that gets removed.
+
+### 7.4 The measures to be able to explain (folder "10 Page 3")
+
+| Measure | Meaning in one sentence |
+|---|---|
+| `Production kt`, `Exports kt`, ... | the IOC figure for the country in view; a total never adds World or EU to countries |
+| `Tunisia harvest mean` | average of the 13 harvests 2012/13-2024/25 |
+| `Tunisia harvest SD` | **volatility**: how far a harvest typically is from the average, in kt |
+| `Tunisia harvest CV` | SD divided by the average: the swing as a share of a normal harvest (0.49) |
+| `Tunisia gauge value` / `target` | the chosen harvest against the mean of the 10 before it (2023/24: 220 against 215.2) |
+| `Mirror gap % 2023` | (what buyers report - what Tunisia reports) / what Tunisia reports |
+| `Tunisia share of world export value` / `kilos` | Tunisia's part of the world's dollars, and of its kilos |
+| `Tunisia kilos source` | says if the kilos are Tunisia's own, the 2023 estimate, or left out |
+| `Reconciliation difference %` | our export volume against the IOC's, 2023 |
+
+The rest of the folder are helpers (labels, colours, steps of the calculations).
+
+### 7.5 The visuals
+
+| Visual | Shows | What to say |
+|---|---|---|
+| Slicer | crop year | drives the gauge only, on purpose |
+| 5 cards | 225.5; 109.7; 0.49; -20.9%; -3.7% | average, swing in kt, swing relative to the average, records gap, independent check |
+| Harvest columns | 70 (2013/14) to 440 (2019/20), gold line = average | up and down almost every year |
+| Gauge | 220 against 215.2 | a normal harvest; 2024/25 is 340 against 230.2. **Blank for 2025/26** (estimate), no target before 2022/23 |
+| Matrix | production, imports, exports, consumption | 2024/25 provisional; 2025/26 grey, an IOC estimate |
+| Share lines | dollars against kilos, 2012-2024 | kilos above dollars in each year that has both; kilos stop at 2023 |
+| Buyers | top 10, 2023 | three buyers take 83% |
+
+### 7.6 Likely questions on page 3
+
+1. **"Why is the reconciliation only within 10%?"** The limit was fixed before computing. It compares a calendar year with two crop
+   years (3/4 of 2022/23 plus 1/4 of 2023/24, assuming even monthly trade), uses the world unit value for trade outside the EU, and
+   we do not know whether the IOC balances include pomace oil. Result: 1,033 against 1,073 kt.
+2. **"Why remove intra-EU trade?"** IOC counts EU trade with outsiders only; Comtrade counts Spain to Italy too.
+   Left in, our figure would be 70% above.
+3. **"Why no 2024 kilos?"** Tunisia's 2024 weight is a UN estimate, computed from an assumed price: using it would be circular (D19).
+4. **"Why does Tunisia report more than its buyers?"** Not provable here. Possible reasons: countries that did not report, shipments
+   booked in another year, or another origin declared.
+5. **"Is 13 harvests enough for a standard deviation?"** It is a small sample: it shows the size of the swings, not a forecast.
+6. **"Why are the mirror gap and the buyers 2023 only?"** Who-sells-to-whom data was pulled for 2023 only (D1).
+
+---
+
+## 8. Next (to be added)
+
 - **M6:** orchestration (Dagster) and dbt docs / lineage (not graded; kept for now).
 - **M7:** the 5-page document and defense rehearsal (27-29 Nov).

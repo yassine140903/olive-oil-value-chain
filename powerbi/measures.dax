@@ -450,3 +450,359 @@ RETURN IF ( NOT ISBLANK ( T ) && NOT ISBLANK ( I ), 1 - DIVIDE ( T, I ) )
 // Share of the bilateral value in view going to each destination (Tunisia's destinations by region). Format: 0.0%
 Share of exporter's exports =
 DIVIDE ( [Bilateral value USD], CALCULATE ( [Bilateral value USD], REMOVEFILTERS ( dim_partner ) ) )
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 10. PAGE 3: TUNISIA AND THE IOC BALANCES (D19, D23, D24, D25, D26)
+// ---------------------------------------------------------------------------------------------------------------------
+// Display folder for every measure of this section: "10 Page 3" (Model view > select the measures > Properties > Display folder).
+// Tables: fact_balance (IOC, one row per country x crop year, kt and kg), dim_crop_year (crop year 1 Oct - 30 Sep, not linked to dim_year).
+// Relationships: fact_balance[country_code] -> dim_country[code]; fact_balance[crop_year] -> dim_crop_year[crop_year].
+// IOC figures are in thousand tonnes (kt). Comtrade measures below (shares, mirror gap, reconciliation) are in calendar years and fix
+// their own flow and heading (HS 1509, exports X or imports M) inside the measure, so they do not depend on the page filters.
+//
+// 10a. IOC TOTALS FOR THE COUNTRY IN CONTEXT. Rows of fact_balance are NOT additive across entity_type: "country" rows are the listed
+// countries, the EU row is the IOC's own EU line (its members are not listed; for imports and exports it is extra-EU trade only), the World row is
+// the total, and "group" rows are the residual lines of HO-W. So each measure returns the one row in view (a country, the EU or World: rows can
+// come from dim_country[display_label] or from fact_balance[country_ioc]), and
+// when several rows are in view (a total row, no country picked) it adds the listed COUNTRIES only: never EU or World next to countries, never
+// the residual groups. A total row therefore reads "listed countries", not "world".
+
+// Production in kt (1,000 tonnes) of the country in context. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+Production kt =
+IF (
+    HASONEVALUE ( fact_balance[country_ioc] ),
+    SUM ( fact_balance[production_kt] ),
+    CALCULATE ( SUM ( fact_balance[production_kt] ), fact_balance[entity_type] = "country" )
+)
+
+// Imports in kt of the country in context (the EU row is extra-EU imports). Same rule as above. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+Imports kt =
+IF (
+    HASONEVALUE ( fact_balance[country_ioc] ),
+    SUM ( fact_balance[imports_kt] ),
+    CALCULATE ( SUM ( fact_balance[imports_kt] ), fact_balance[entity_type] = "country" )
+)
+
+// Exports in kt of the country in context (the EU row is extra-EU exports). Same rule. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+Exports kt =
+IF (
+    HASONEVALUE ( fact_balance[country_ioc] ),
+    SUM ( fact_balance[exports_kt] ),
+    CALCULATE ( SUM ( fact_balance[exports_kt] ), fact_balance[entity_type] = "country" )
+)
+
+// Consumption in kt of the country in context. Same rule. Format: #,0.0 (one decimal: the IOC publishes half-kt figures)
+Consumption kt =
+IF (
+    HASONEVALUE ( fact_balance[country_ioc] ),
+    SUM ( fact_balance[consumption_kt] ),
+    CALCULATE ( SUM ( fact_balance[consumption_kt] ), fact_balance[entity_type] = "country" )
+)
+
+// Status of the number shown (Final, Provisional or Estimated): the status of the newest IOC version used for that crop year (D26).
+Balance status =
+CONCATENATEX ( VALUES ( fact_balance[status] ), fact_balance[status], ", ", fact_balance[status], ASC )
+
+// Hex font colour for the matrix text: the estimate crop year (2025/26) is grey, the others dark (D26).
+Balance font colour (grey if estimate) =
+IF ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), "#9A9A92", "#333333" )
+
+
+// 10b. TUNISIA HARVEST VOLATILITY (D26 decision 4). Tunisia = dim_country code 788, whatever country is in view.
+// The window is the 13 complete harvests 2012/13 to 2024/25: dim_crop_year rows with is_estimate = FALSE (2025/26 is an estimate and is out).
+
+// Tunisia's harvest (production) of the crop year in view, kt. Format: #,0
+Tunisia production kt =
+CALCULATE ( SUM ( fact_balance[production_kt] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), dim_country[code] = 788 )
+
+// Mean harvest of the window, kt. 225.5 kt on the data of 24 Nov 2026. Format: #,0.0
+Tunisia harvest mean =
+VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+RETURN AVERAGEX ( Harvests, [Tunisia production kt] )
+
+// Sample standard deviation (divides by n - 1, DAX STDEVX.S) of the window's harvests, kt. 109.7 kt. How far a harvest typically
+// lands from the mean, in kt. Format: #,0.0
+Tunisia harvest SD =
+VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+RETURN STDEVX.S ( Harvests, [Tunisia production kt] )
+
+// Coefficient of variation = SD / mean: the swing as a share of the average harvest (0.49 means a typical harvest is about half the mean
+// above or below it), comparable across countries. Format: 0.00
+Tunisia harvest CV =
+DIVIDE ( [Tunisia harvest SD], [Tunisia harvest mean] )
+
+// How many harvests the window really holds (13 expected). A card or tooltip next to the SD, so a gap in the data is visible.
+Tunisia harvests counted =
+VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+RETURN COUNTROWS ( FILTER ( Harvests, NOT ISBLANK ( [Tunisia production kt] ) ) )
+
+// Harvest change against the crop year before, for the crop year in view (one crop year on the axis or in the slicer; BLANK otherwise
+// and BLANK when either harvest is missing). The estimate year 2025/26 shows a change too (greyed in the report). Format: 0.0%
+Tunisia harvest change % =
+VAR Y = SELECTEDVALUE ( dim_crop_year[start_year] )
+VAR ThisHarvest = CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+VAR PreviousHarvest = CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y - 1 )
+RETURN
+    IF ( NOT ISBLANK ( Y ) && NOT ISBLANK ( ThisHarvest ) && NOT ISBLANK ( PreviousHarvest ), DIVIDE ( ThisHarvest - PreviousHarvest, PreviousHarvest ) )
+
+
+// 10c. GAUGE (D26 decision 4). Value = Tunisia's harvest of one crop year. Target = the mean of the 10 harvests before it.
+// The crop year is the one selected in the slicer; with none selected the gauge shows 2023/24 (final). An estimate year gives BLANK.
+
+// Start year of the crop year the gauge shows (2023 = 2023/24 by default).
+Gauge crop year start =
+VAR Selected = SELECTEDVALUE ( dim_crop_year[start_year] )
+RETURN IF ( ISBLANK ( Selected ), 2023, Selected )
+
+// Label for the gauge title, e.g. "2023/24".
+Gauge crop year label =
+VAR Y = [Gauge crop year start]
+RETURN CALCULATE ( SELECTEDVALUE ( dim_crop_year[crop_year] ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+
+// Gauge value: Tunisia's harvest in kt (220 for 2023/24). BLANK for an estimate year.
+Tunisia gauge value =
+VAR Y = [Gauge crop year start]
+VAR IsEstimate = CALCULATE ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+RETURN
+    IF ( NOT IsEstimate, CALCULATE ( [Tunisia production kt], ALL ( dim_crop_year ), dim_crop_year[start_year] = Y ) )
+
+// Gauge target: mean of the previous 10 harvests (215.2 kt for 2023/24: 2013/14 to 2022/23). BLANK unless all 10 exist and the crop year is
+// not an estimate. Format: #,0.0
+Tunisia gauge target =
+VAR Y = [Gauge crop year start]
+VAR IsEstimate = CALCULATE ( SELECTEDVALUE ( dim_crop_year[is_estimate], FALSE () ), ALL ( dim_crop_year ), dim_crop_year[start_year] = Y )
+VAR Previous10 = FILTER ( ALL ( dim_crop_year ), dim_crop_year[start_year] >= Y - 10 && dim_crop_year[start_year] <= Y - 1 )
+VAR WithHarvest = FILTER ( Previous10, NOT ISBLANK ( [Tunisia production kt] ) )
+RETURN
+    IF ( NOT IsEstimate && COUNTROWS ( WithHarvest ) = 10, AVERAGEX ( WithHarvest, [Tunisia production kt] ) )
+
+// How far the harvest is above (+) or below (-) the target. Format: 0.0%
+Tunisia gauge vs target % =
+VAR GaugeValue = [Tunisia gauge value]
+VAR GaugeTarget = [Tunisia gauge target]
+RETURN IF ( NOT ISBLANK ( GaugeValue ) && NOT ISBLANK ( GaugeTarget ), DIVIDE ( GaugeValue, GaugeTarget ) - 1 )
+
+// Scale of the gauge: the biggest harvest of the window (440 kt, 2019/20). Format: #,0
+Tunisia gauge max =
+VAR Harvests = FILTER ( ALL ( dim_crop_year ), NOT dim_crop_year[is_estimate] && dim_crop_year[start_year] >= 2012 && dim_crop_year[start_year] <= 2024 )
+RETURN MAXX ( Harvests, [Tunisia production kt] )
+
+
+// 10d. MIRROR GAP 2023, HS 1509 (D13, D20). Mirror = what importers say they bought from Tunisia (their own import reports, flow M,
+// partner Tunisia). Reported = what Tunisia says it sold (its own export report, flow X). Both in USD. Exports are valued FOB and
+// imports CIF, so a CIF figure should be a little HIGHER; a gap far below zero means importers record much less than Tunisia reports.
+// fact_trade_bilateral has no World partner rows and no self-trade (dropped in Power Query); the filters below repeat both so the measure
+// stays right if that ever changes. 2023 is the only bilateral year.
+
+// What Tunisia reports as exports, HS 1509, 2023, USD. Format: $#,0.0,,"M"
+Tunisia reported exports 2023 USD =
+CALCULATE (
+    SUM ( fact_trade_world[value_usd] ),
+    REMOVEFILTERS ( dim_country ),
+    REMOVEFILTERS ( dim_year ),
+    REMOVEFILTERS ( dim_flow ),
+    REMOVEFILTERS ( dim_commodity ),
+    dim_country[code] = 788,
+    dim_year[year] = 2023,
+    dim_flow[flow_code] = "X",
+    dim_commodity[heading] = "1509"
+)
+
+// What importers report as imports from Tunisia, HS 1509, 2023, USD (self-trade and World rows excluded). Format: $#,0.0,,"M"
+Mirror imports from Tunisia 2023 USD =
+CALCULATE (
+    SUM ( fact_trade_bilateral[value_usd] ),
+    REMOVEFILTERS ( dim_country ),
+    REMOVEFILTERS ( dim_partner ),
+    REMOVEFILTERS ( dim_year ),
+    REMOVEFILTERS ( dim_flow ),
+    REMOVEFILTERS ( dim_commodity ),
+    dim_partner[code] = 788,
+    dim_year[year] = 2023,
+    dim_flow[flow_code] = "M",
+    dim_commodity[heading] = "1509",
+    fact_trade_bilateral[partner_code] <> 0,
+    fact_trade_bilateral[reporter_code] <> 788
+)
+
+// Mirror gap % = (importers' reports - Tunisia's report) / Tunisia's report. Negative: importers record less than Tunisia says it exports.
+// About -21% on the data of 24 Nov 2026 (954.7M against 1,207.6M USD). Format: 0.0%
+Mirror gap % 2023 =
+VAR Mirror = [Mirror imports from Tunisia 2023 USD]
+VAR Reported = [Tunisia reported exports 2023 USD]
+RETURN IF ( NOT ISBLANK ( Mirror ) && NOT ISBLANK ( Reported ), DIVIDE ( Mirror - Reported, Reported ) )
+
+
+// 10e. TUNISIA'S SHARE OF WORLD EXPORTS: DOLLARS AGAINST KILOS (D19, D23, D24). Calendar years, Comtrade, HS 1509, exports (FOB).
+// "World" is all reporters of the fact (the page 1 convention, intra-EU trade included on both sides of the ratio).
+
+// Tunisia's export value, HS 1509, USD, calendar year in view.
+Tunisia export value USD =
+CALCULATE (
+    [Value USD],
+    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+    dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+)
+
+// World export value, HS 1509, USD, all reporters, calendar year in view.
+World export value USD =
+CALCULATE (
+    [Value USD],
+    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+    dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+)
+
+// Share of world export DOLLARS. Format: 0.0%
+Tunisia share of world export value =
+DIVIDE ( [Tunisia export value USD], [World export value USD] )
+
+// Tunisia's export KILOS of the calendar year in view (needs one year in view; BLANK otherwise). Usable years only (D19, D24):
+//   1. Tunisia's own implied volume = its value / its unit value, ONLY when its D9 class is "reported".
+//   2. Otherwise, in 2023 only (the one year with bilateral data), the mirror estimate of D24: Tunisia's export value / the unit value
+//      importers paid for Tunisian oil (reported weights only). It is an ESTIMATE: [Tunisia kilos source] says so.
+//   3. Otherwise BLANK. In particular 2024 (class "estimated": UN-estimated weight, circular, left out as in D19/D24) and 2025 (no data).
+// This is stricter than the world volume of D23, which does count estimated weights; the world side is unchanged.
+Tunisia export kg =
+IF (
+    HASONEVALUE ( dim_year[year] ),
+    VAR TunisiaClass =
+        CALCULATE (
+            [Weight class],
+            REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+            dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+        )
+    VAR Own =
+        IF (
+            TunisiaClass = "reported",
+            CALCULATE (
+                [Implied volume kg],
+                REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+                dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+            )
+        )
+    VAR MirrorEstimate =
+        IF (
+            SELECTEDVALUE ( dim_year[year] ) = 2023,
+            CALCULATE (
+                DIVIDE ( [Value USD], [Mirror unit value] ),
+                REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+                dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+            )
+        )
+    RETURN
+        IF ( NOT ISBLANK ( Own ), Own, MirrorEstimate )
+)
+
+// Where the Tunisian kilos come from (tooltip and footnote of the share chart).
+Tunisia kilos source =
+IF (
+    HASONEVALUE ( dim_year[year] ),
+    VAR TunisiaClass =
+        CALCULATE (
+            [Weight class],
+            REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+            dim_country[code] = 788, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+        )
+    RETURN
+        SWITCH (
+            TRUE (),
+            TunisiaClass = "reported", "Tunisia's own weight",
+            NOT ISBLANK ( [Tunisia export kg] ), "estimate: what importers paid (mirror, D24)",
+            TunisiaClass = "estimated", "left out: UN-estimated weight (D19)",
+            "no usable weight"
+        )
+)
+
+// World export kilos = the implied volume of D23 (all export value priced at the unit value of the reporters with usable weight): an estimate.
+World export kg (implied) =
+CALCULATE (
+    [Implied volume kg],
+    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+    dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+)
+
+// Share of world export KILOS. BLANK where Tunisia has no usable weight; the 2023 point rests on the mirror estimate. Format: 0.0%
+Tunisia share of world export kilos =
+DIVIDE ( [Tunisia export kg], [World export kg (implied)] )
+
+// Dollar share minus kilo share, in percentage points: positive = Tunisia earns a bigger share of the dollars than of the kilos.
+// Format: 0.0%
+Tunisia value share minus kilo share =
+VAR ValueShare = [Tunisia share of world export value]
+VAR KiloShare = [Tunisia share of world export kilos]
+RETURN IF ( NOT ISBLANK ( ValueShare ) && NOT ISBLANK ( KiloShare ), ValueShare - KiloShare )
+
+
+// 10f. RECONCILIATION COMTRADE v IOC (D26 decision 5), calendar 2023. Tolerance +/-10%, FIXED BEFORE computing; the result is reported
+// whether it passes or fails, and nothing is tuned to pass. Comtrade side: world export value HS 1509 2023 minus intra-EU trade, as an
+// implied volume (D23). IOC side: 3/4 of the 2022/23 world exports plus 1/4 of the 2023/24 ones (calendar 2023 = Jan-Sep in crop year
+// 2022/23 and Oct-Dec in 2023/24; assumes even monthly trade). Whether the IOC balances include pomace oil is unknown.
+// Intra-EU trade = bilateral 2023 exports (exporters' reports) where reporter AND partner are EU27 members (dim_country[is_eu], and the
+// same flag on dim_partner). World partner rows and self-trade (reporter = partner) are already out of fact_trade_bilateral (Power Query).
+
+// The tolerance, in one place.
+Reconciliation tolerance =
+0.10
+
+// Comtrade: exports between EU members, HS 1509, 2023, USD (exporters' reports). Format: $#,0.0,,"M"
+Reconciliation intra-EU export value 2023 USD =
+CALCULATE (
+    SUM ( fact_trade_bilateral[value_usd] ),
+    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_partner ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+    dim_country[is_eu] = TRUE (), dim_partner[is_eu] = TRUE (),
+    dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509",
+    fact_trade_bilateral[partner_code] <> 0
+)
+
+// Comtrade: world export value without intra-EU trade, HS 1509, 2023, USD.
+Reconciliation extra-EU export value 2023 USD =
+CALCULATE (
+    [Value USD],
+    REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+    dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+) - [Reconciliation intra-EU export value 2023 USD]
+
+// Comtrade side as an implied volume in kg (D23): the extra-EU value priced at the 2023 world unit value (D19). An estimate.
+Reconciliation Comtrade 2023 kg =
+VAR WorldUnitValue2023 =
+    CALCULATE (
+        [World unit value],
+        REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( dim_year ), REMOVEFILTERS ( dim_flow ), REMOVEFILTERS ( dim_commodity ),
+        dim_year[year] = 2023, dim_flow[flow_code] = "X", dim_commodity[heading] = "1509"
+    )
+RETURN DIVIDE ( [Reconciliation extra-EU export value 2023 USD], WorldUnitValue2023 )
+
+// Comtrade side in kt. Format: #,0
+Reconciliation Comtrade 2023 kt =
+DIVIDE ( [Reconciliation Comtrade 2023 kg], 1000000 )
+
+// IOC side in kg: 3/4 of crop year 2022/23 world exports + 1/4 of 2023/24 (World row, is_total).
+Reconciliation IOC 2023 kg =
+VAR Exports2223 =
+    CALCULATE ( SUM ( fact_balance[exports_kg] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), REMOVEFILTERS ( dim_crop_year ), fact_balance[is_total] = TRUE (), dim_crop_year[crop_year] = "2022/23" )
+VAR Exports2324 =
+    CALCULATE ( SUM ( fact_balance[exports_kg] ), REMOVEFILTERS ( dim_country ), REMOVEFILTERS ( fact_balance[country_ioc] ), REMOVEFILTERS ( dim_crop_year ), fact_balance[is_total] = TRUE (), dim_crop_year[crop_year] = "2023/24" )
+RETURN 0.75 * Exports2223 + 0.25 * Exports2324
+
+// IOC side in kt. Format: #,0
+Reconciliation IOC 2023 kt =
+DIVIDE ( [Reconciliation IOC 2023 kg], 1000000 )
+
+// Difference = Comtrade / IOC - 1. Positive: Comtrade implies more oil than the IOC balance shows. BLANK if either side is blank
+// (never -100%). Format: 0.0%
+Reconciliation difference % =
+VAR Comtrade = [Reconciliation Comtrade 2023 kg]
+VAR Ioc = [Reconciliation IOC 2023 kg]
+RETURN IF ( NOT ISBLANK ( Comtrade ) && NOT ISBLANK ( Ioc ), DIVIDE ( Comtrade, Ioc ) - 1 )
+
+// Pass or fail against the fixed tolerance, as text for a card.
+Reconciliation result =
+IF (
+    ISBLANK ( [Reconciliation difference %] ), BLANK (),
+    IF (
+        ABS ( [Reconciliation difference %] ) <= [Reconciliation tolerance],
+        "Within +/-" & FORMAT ( [Reconciliation tolerance], "0%" ),
+        "Outside +/-" & FORMAT ( [Reconciliation tolerance], "0%" )
+    )
+)
