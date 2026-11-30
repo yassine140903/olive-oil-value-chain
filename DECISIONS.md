@@ -949,3 +949,51 @@ at the user's request: the final file is now `olive_oil_trade_v6.pbix` (`v5` kep
 `olive_oil_presentation_fr.pptx`, was added.
 
 ---
+
+## D29 — M6: orchestration, more dbt tests, lineage docs (decided 2026-11-30)
+
+**Context.** M6 is the brief's "orchestration, dbt tests, lineage docs", not graded (§4). On 2026-11-24 the user chose to do it
+for the portfolio, with Dagster as the brief's default (§12). On 2026-11-30 the user left the decisions to me; they are listed
+here for review. Nothing graded changed: the `.pbix`, the Power Query files and the measures are untouched, and the rebuilt
+marts are identical to the previous ones (row by row, all six files).
+
+**Decision 1 (tool).** Dagster 1.13 with dagster-dbt 0.29 (dbt-core stays 1.12.7). Code in `src/oliveoil/orchestrate/`;
+`uv run dagster dev` opens the UI, `uv run dagster job execute -m oliveoil.orchestrate.definitions -j build_pipeline` runs it.
+
+**Decision 2 (no API calls).** Dagster never calls the Comtrade API. The raw folders are external assets: pulls stay a
+deliberate `python -m oliveoil.pull` (free quota of 500 calls a day, immutable runs, D4). A sensor, off by default, rebuilds
+when a new `run=*` folder lands, which is how re-pulls (revisions) would flow through.
+
+**Decision 3 (graph).** raw (external) → `comtrade_raw_gate` (the D18 build guards, as a step that stops dbt on failure) and
+`ioc_balance_versions` (`oliveoil.ioc`) → one Dagster asset per dbt model and seed, every dbt test an asset check →
+`powerbi_expected_values` → `dbt_docs_site`; the `.pbix` is an external asset at the end, for lineage only (refresh stays
+manual in Power BI Desktop). The dbt models that read raw files directly are wired to the gate in code; a new such model
+without wiring stops the definitions from loading.
+
+**Decision 4 (checks beyond dbt).** `powerbi_expected_values` reruns `powerbi/reference/expected.sql` (SQL only, no DAX) and
+carries two checks: the D26 reconciliation, blocking, same +/-10% (current result -3.7%, as in D27), and a warning check that
+the output still equals `powerbi/expected_values.md`, the numbers every visual was checked against.
+
+**Decision 5 (dbt tests).** Added: grain of `stg_comtrade_manifest` (run, request_key), its keys not null; `stg_comtrade_ok_files`
+request keys exist in the manifest; reporter and partner keys of both intermediate models exist in `dim_country`; the IOC
+table as a dbt source with grain, not-null and accepted-values tests. `dbt build` now has 118 nodes (was 99): 116 pass, the
+same 2 D16 warnings. The two raw pass-through views (`stg_comtrade_*_raw`) stay untested: every raw row as reported, no grain.
+The IOC source tests run in the same `dbt build` but Dagster shows them only in the run log (dagster-dbt makes source tests
+checks only when a model reads the source; adding a model only for that was rejected).
+
+**Decision 6 (build.py).** `python -m oliveoil.build` now also rebuilds the IOC table before dbt (dbt tests it as a source), so
+the plain command and the Dagster job do the same steps. `transform/profiles.yml` reads the warehouse path from
+`OLIVEOIL_WAREHOUSE` (default unchanged) because dagster-dbt starts dbt inside `transform/`. `run_expected.py` got two
+functions (`run_blocks`, `render`) so Dagster can call it; its output is byte-identical.
+
+**Decision 7 (lineage docs).** `docs/LINEAGE.md`: how to run, what each step does, and a Mermaid diagram generated from the
+Dagster definitions (`python -m oliveoil.orchestrate.lineage --write`). The dbt docs are built as one static HTML file in
+`data/reports/dbt_docs/` (gitignored, like the other generated reports).
+
+**Tests.** `uv run pytest` (14 tests, about 1 minute, offline): graph wiring, every model tested, diagram up to date, sensor
+behaviour, a full run on a temp copy of the raw layer (run succeeds, only the 2 known warnings, all six marts identical to the
+ones Power BI reads, reconciliation -3.7%, expected values unchanged, docs written), and a tampered raw file that must stop the
+run at the gate before dbt starts. Also run on the real project: the CLI job built 20 of 20 assets, and the UI shows the graph
+and the checks.
+
+---

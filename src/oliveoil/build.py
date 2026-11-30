@@ -8,7 +8,12 @@ Steps, in order; any failure stops the run before dbt reads a single file:
   2. completeness: every classic request of the world and bilateral plans (plans.py) has an ok file with data in some
      manifest. A failed or never-pulled slice would otherwise become a full-value "not split by grade" remainder line.
   3. create data/marts/ (the dbt-duckdb `external` materialization does not).
-  4. `dbt build --project-dir transform --profiles-dir transform <extra args>`, exit code of dbt.
+  4. IOC balances (M6, D29): `oliveoil.ioc` on the newest data/raw/ioc/run=* folder writes
+     data/marts/ioc_balance_versions.parquet, which dbt now tests as a source. Its own guards stop the run on failure.
+  5. `dbt build --project-dir transform --profiles-dir transform <extra args>`, exit code of dbt.
+
+The Dagster definitions (oliveoil.orchestrate, M6) run the same steps as an asset graph; this module stays the plain
+command-line entry point.
 
 Extra arguments go to `dbt build` as they are (`--select ...`, `--vars ...`, `--full-refresh`). `--data-root PATH`
 (consumed here, optional) points at another folder that holds data/raw/ and receives data/warehouse.duckdb and
@@ -21,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import landing, plans, profile
+from . import ioc, landing, plans, profile
 from .client import PROJECT_ROOT
 from .pull import ENDPOINT
 
@@ -75,6 +80,20 @@ def completeness(data_root: Path) -> bool:
     return True
 
 
+def extract_ioc(data_root: Path) -> bool:
+    """Step 4: rebuild the IOC version table from the newest raw IOC run (offline, guarded by oliveoil.ioc)."""
+    try:
+        run_dir = ioc.latest_run(data_root / "data" / "raw" / "ioc")
+        rows = ioc.build(run_dir)
+    except ioc.IocError as error:
+        print(f"\nIOC EXTRACTION FAILED, dbt was not run: {error}")
+        return False
+    out = data_root / "data" / "marts" / "ioc_balance_versions.parquet"
+    ioc.write_parquet(rows, out)
+    print(f"ioc ok: {len(rows)} rows from {run_dir.name} written to {out.name}")
+    return True
+
+
 def run_dbt(extra_args: list[str]) -> int:
     from dbt.cli.main import dbtRunner       # imported late: guards above must not need dbt
 
@@ -100,6 +119,8 @@ def main(argv: list[str], data_root: Path = PROJECT_ROOT) -> int:
     if not completeness(data_root):
         return 1
     Path("data/marts").mkdir(parents=True, exist_ok=True)
+    if not extract_ioc(data_root):
+        return 1
     return run_dbt(argv)
 
 

@@ -231,31 +231,41 @@ def to_markdown(cols: list[str], rows: list[tuple]) -> str:
     return "\n".join(out)
 
 
-def main() -> int:
-    write = "--write" in sys.argv[1:]
-    import os
-
-    os.chdir(REPO)  # the SQL uses paths relative to the repo root
+def run_blocks(marts_dir: Path | None = None) -> list[tuple[str, str, list[str], list[tuple]]]:
+    """Run every block of expected.sql; return (name, title, columns, rows) of each block that shows a table.
+    marts_dir: folder holding the Parquet marts (default: data/marts of the repo). Used by the M6 Dagster asset too."""
+    marts = (marts_dir or REPO / "data" / "marts").resolve().as_posix()
+    text = SQL_FILE.read_text(encoding="utf-8").replace("read_parquet('data/marts/", f"read_parquet('{marts}/")
     con = duckdb.connect()
-    md = [PREFACE]
-    for name, title, sql in load_blocks(SQL_FILE.read_text(encoding="utf-8")):
-        stmts = split_statements(sql)
+    out = []
+    for name, title, sql in load_blocks(text):
         result = None
-        for s in stmts:
+        for s in split_statements(sql):
             rel = con.sql(s)
             if rel is not None:
                 result = rel
         if result is None or name in ("setup", "p3_setup"):
             continue
-        cols = [d[0] for d in result.description]
-        rows = result.fetchall()
+        out.append((name, title, [d[0] for d in result.description], result.fetchall()))
+    return out
+
+
+def render(blocks: list[tuple[str, str, list[str], list[tuple]]]) -> str:
+    """The expected_values.md text for the output of run_blocks."""
+    md = [PREFACE]
+    for name, title, cols, rows in blocks:
         if name in SECTION_HEADS:
             md.append(SECTION_HEADS[name])
         md.append(f"## {title}\n")
         if name in NOTES:
             md.append(NOTES[name] + "\n")
         md.append(to_markdown(cols, rows) + "\n")
-    text = "\n".join(md)
+    return "\n".join(md)
+
+
+def main() -> int:
+    write = "--write" in sys.argv[1:]
+    text = render(run_blocks())
     print(text)
     if write:
         OUT_FILE.write_text(text, encoding="utf-8")

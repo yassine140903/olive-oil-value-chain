@@ -3,5 +3,6 @@ oliveoil:
   outputs:
     dev:
       type: duckdb
-      path: data/warehouse.duckdb
+      # Relative to the working directory (build.py runs from the repo root); Dagster (M6) sets an absolute path.
+      path: "{{ env_var('OLIVEOIL_WAREHOUSE', 'data/warehouse.duckdb') }}"
       threads: 4

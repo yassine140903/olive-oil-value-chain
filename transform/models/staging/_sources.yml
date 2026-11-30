@@ -1,0 +1,39 @@
+version: 2
+
+# M6 (D29): the IOC balance table is written by Python (`oliveoil.ioc`: PDF and XLS parsing), not by dbt. It is declared
+# here so that dbt tests it like the Comtrade models and so that it appears in the dbt docs lineage. No model reads it:
+# Power Query does the version choice (D26 decision 3). In Dagster this source is the `ioc_balance_versions` asset.
+sources:
+  - name: ioc
+    description: IOC olive oil balances, every published version (D26). Built by `uv run python -m oliveoil.ioc`.
+    meta:
+      external_location: "{{ var('marts_root') }}/{name}.parquet"
+    tables:
+      - name: ioc_balance_versions
+        description: One row per source file x crop year x country as printed x indicator, value in thousand tonnes.
+        meta:
+          dagster:
+            asset_key: ["ioc_balance_versions"]
+        data_tests:
+          - unique_combination: {arguments: {columns: [source_file, crop_year, country_ioc, indicator]}}
+        columns:
+          - name: source_file
+            data_tests:
+              - not_null
+              - accepted_values: {arguments: {values: ['HO-W.xls', '122-HO-2025.pdf', '120-HO-2024.pdf', '118-HO-2023.pdf', '116-HO-2022.pdf']}}
+          - name: published_date
+            data_tests: [not_null]
+          - name: status
+            data_tests:
+              - not_null
+              - accepted_values: {arguments: {values: ['Final', 'Provisional', 'Estimated']}}
+          - name: crop_year
+            data_tests: [not_null]
+          - name: country_ioc
+            data_tests: [not_null]
+          - name: indicator
+            data_tests:
+              - not_null
+              - accepted_values: {arguments: {values: ['P', 'I', 'E', 'C']}}
+          - name: value_kt
+            data_tests: [not_null]

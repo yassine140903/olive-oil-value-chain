@@ -10,6 +10,9 @@ dependencies = [
     "dbt-duckdb>=1.11.1",
     "xlrd>=2.0.2",
     "pdfplumber>=0.11.11",
+    "dagster>=1.13.31",
+    "dagster-webserver>=1.13.31",
+    "dagster-dbt>=0.29.31",
 ]
 
 [build-system]
@@ -18,3 +21,18 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/oliveoil"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+# M6 (D29): `uv run dagster dev` loads this module.
+[tool.dagster]
+module_name = "oliveoil.orchestrate.definitions"
+code_location_name = "olive_oil_value_chain"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning"]

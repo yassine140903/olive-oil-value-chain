@@ -1,13 +1,28 @@
 version: 2
 
 models:
+  - name: stg_comtrade_manifest
+    description: One line per API call of every run (port of the manifest view in sql/profile/00_setup.sql). Grain (run, request_key).
+    data_tests:
+      - unique_combination: {arguments: {columns: [run, request_key]}}
+    columns:
+      - name: run
+        data_tests: [not_null]
+      - name: request_key
+        data_tests: [not_null]
+      - name: ok
+        data_tests: [not_null]
+
   - name: stg_comtrade_ok_files
     description: Newest good raw file per request key (port of ok_files in sql/profile/00_setup.sql).
     columns:
       - name: file_key
         data_tests: [not_null, unique]
       - name: request_key
-        data_tests: [not_null, unique]
+        data_tests:
+          - not_null
+          - unique
+          - relationships: {arguments: {to: ref('stg_comtrade_manifest'), field: request_key}}
 
   - name: stg_comtrade_world
     description: Classic world clean-total rows, HS4 and HS6, value and weight (D9).

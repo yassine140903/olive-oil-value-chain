@@ -9,6 +9,10 @@ models:
       - hs4_hs6_issue: {arguments: {kind: hs6_without_hs4}, config: {severity: warn}}
       - hs4_hs6_issue: {arguments: {kind: hs6_exceeds_hs4}, config: {severity: warn}}
       - hs4_hs6_issue: {arguments: {kind: hs4_weight_above_hs6}, config: {severity: warn}}
+    columns:
+      - name: reporter_code
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}
   - name: int_trade_bilateral_hs4_recon
     description: HS4 value/weight against the HS6 sum per reporter-partner-flow-year-heading, bilateral level.
     data_tests:
@@ -16,3 +20,10 @@ models:
       - hs4_hs6_issue: {arguments: {kind: hs6_without_hs4}, config: {severity: warn}}
       - hs4_hs6_issue: {arguments: {kind: hs6_exceeds_hs4}, config: {severity: warn}}
       - hs4_hs6_issue: {arguments: {kind: hs4_weight_above_hs6}, config: {severity: warn}}
+    columns:
+      - name: reporter_code
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}
+      - name: partner_code
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_country'), field: code}}

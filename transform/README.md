@@ -18,12 +18,13 @@ the extra arguments through (`--select ...`, `--vars ...`, `--full-refresh`) and
    remainder line with all tests green. Missing slices are listed, exit 1. (A call that hit the record cap is covered by
    its reporter split.) Audit (plus) requests are out of scope.
 3. Creates `data/marts/` (the dbt-duckdb `external` materialization does not).
+4. Rebuilds `data/marts/ioc_balance_versions.parquet` with `oliveoil.ioc` (M6, D29): dbt tests it as the source `ioc.ioc_balance_versions`.
 
 Plain `uv run dbt build --project-dir transform --profiles-dir transform` still works, but only once `data/marts/` exists
 and without checks 1 and 2 (the dbt test `assert_every_classic_request_has_a_chosen_file` covers the manifest-visible
 part of 2: a classic request in a manifest without a chosen file; it cannot see a request no manifest mentions).
 
-- Warehouse: `data/warehouse.duckdb` (gitignored). Exports: `data/marts/*.parquet` (gitignored).
+- Warehouse: `data/warehouse.duckdb` (gitignored; `profiles.yml` reads it from `OLIVEOIL_WAREHOUSE` when set, as Dagster does). Exports: `data/marts/*.parquet` (gitignored).
 - `uv run python -m oliveoil.build --data-root PATH ...` (first argument) runs the same on another folder that holds
   `data/raw/` and receives `data/warehouse.duckdb` and `data/marts/`: for offline tests on a copy.
 - Vars (`dbt_project.yml`, override with `--vars '{...}'`): `raw_root` (default `data/raw`), `marts_root` (default
@@ -57,3 +58,10 @@ D9 status. In the current data none of the HS4-only keys has a weight, so every 
 ## Layer boundary
 
 dbt delivers keys, raw measures, weight status, the remainder line and the tests; Power Query and DAX do the rest: see D17 in `DECISIONS.md`.
+
+## Orchestration (M6)
+
+The same build runs as a Dagster asset graph, one asset per model and seed, every test an asset check: see
+`docs/LINEAGE.md` (`uv run dagster dev`). The models that read raw files (`stg_comtrade_manifest`,
+`stg_reference_reporters`) sit downstream of the build guards; `src/oliveoil/orchestrate/definitions.py` refuses to load
+if a new model reads nothing and is not listed there.

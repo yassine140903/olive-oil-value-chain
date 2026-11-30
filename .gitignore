@@ -27,5 +27,11 @@ logs/
 # OS / editor
 .DS_Store
 Thumbs.db
+~$*
 .idea/
 .vscode/
+
+# Dagster (M6): local instance storage and generated reports
+.dagster_home/
+.tmp_dagster_home_*/
+data/reports/
