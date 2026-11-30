@@ -9,8 +9,9 @@ data/marts/
 *.duckdb
 *.duckdb.wal
 
-# Power BI binary (no useful diff; use Git LFS only if it must be tracked)
+# Power BI binary (no useful diff). Only the final report is tracked (D30): 0.9 MB, plain git, no LFS needed.
 *.pbix
+!powerbi/olive oil trade dashboard.pbix
 
 # Python
 .venv/

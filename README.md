@@ -166,7 +166,7 @@ Three buyers take **83%**. Two of them, Spain and Italy, bottle and re-export.
 
 ## 3. The dashboard (3 pages)
 
-The final report is **`powerbi/olive_oil_trade_v6.pbix`**. It is not in git (binary file, D10); it reads the Parquet files
+The final report is **`powerbi/olive oil trade dashboard.pbix`**. It is in the repo (0.9 MB, D30); it reads the Parquet files
 of `data/marts/` through one Power Query parameter, `DataFolder`.
 
 | Page | Title | What it answers | Main visuals |
@@ -476,7 +476,7 @@ uv run pytest
 uv run python powerbi/reference/run_expected.py
 ```
 
-**Open the report:** `powerbi/olive_oil_trade_v6.pbix` in Power BI Desktop. If the repo is somewhere else, change the
+**Open the report:** `powerbi/olive oil trade dashboard.pbix` in Power BI Desktop. If the repo is somewhere else, change the
 `DataFolder` parameter (Transform data → Manage parameters) to your `data/marts` folder, then Refresh.
 
 Other tools: `oliveoil.profile` (the M1 weight gate queries), `oliveoil.checks audit|mirror` (informational audits),
@@ -501,7 +501,7 @@ olive-oil-value-chain/
 ├── sql/                       profiling and audit queries (DuckDB over the raw files)
 ├── transform/                 dbt project: staging → intermediate → marts, seeds, tests
 ├── powerbi/
-│   ├── olive_oil_trade_v6.pbix   the final report (not in git)
+│   ├── olive oil trade dashboard.pbix   the final report (open in Power BI Desktop)
 │   ├── queries/               every Power Query (M) query as text
 │   ├── measures.dax           every DAX measure as text
 │   ├── page3_model.tmdl       page 3 model (tables, relationships)
@@ -544,7 +544,7 @@ responses · D6 classic vs full breakdown · D7 re-exports skipped · D8 framing
 gate is measured · D10 project setup · D11 extractor review fixes · D12 gate result, HS 1509 only · D13 audit and mirror
 results · D14 yearly grain · D15 two trade facts · D16 HS6 + remainder line · D17 layer boundary · D18 build hardening ·
 D19 world unit value and coverage · D20 page 1 scope · D21 Power Query work · D22 how M3 is built · D23 implied volume ·
-D24 page 2 · D25 M5 scope · D26 M5 data model · D27 M5 results · D28 presentation and revision guide · D29 orchestration.
+D24 page 2 · D25 M5 scope · D26 M5 data model · D27 M5 results · D28 presentation and revision guide · D29 orchestration · D30 the final .pbix is tracked.
 
 </details>
 

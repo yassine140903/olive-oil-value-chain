@@ -107,8 +107,9 @@ RAW_REFERENCE = dg.AssetSpec(
 POWERBI_REPORT = dg.AssetSpec(
     ["powerbi", "olive_oil_trade"], group_name="serving", kinds={"powerbi"},
     deps=[*MARTS, "ioc_balance_versions"],
-    description="powerbi/olive_oil_trade_v6.pbix: imports the Parquet marts through the DataFolder parameter. Refreshed by "
-                "hand in Power BI Desktop (Home > Refresh); Power Query and DAX do the work left to them by D17.",
+    description="powerbi/olive oil trade dashboard.pbix: imports the Parquet marts through the DataFolder parameter. "
+                "Refreshed by hand in Power BI Desktop (Home > Refresh); Power Query and DAX do the work left to "
+                "them by D17.",
 )
 
 

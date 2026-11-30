@@ -997,3 +997,16 @@ run at the gate before dbt starts. Also run on the real project: the CLI job bui
 and the checks.
 
 ---
+
+## D30 — The final .pbix is tracked in git (decided 2026-11-30)
+
+**Context.** D10 and the brief (§12) kept every `.pbix` out of git (binary, no useful diff) and named Git LFS as the way in
+if it ever had to be tracked. At submission the user asked for the report to be in the repo.
+
+**Decision.** Only the final file, `powerbi/olive oil trade dashboard.pbix` (the `olive_oil_trade_v6.pbix` of D28, renamed by
+the user on 2026-11-30), is tracked, with plain git: `.gitignore` keeps
+`*.pbix` and adds one exception. The older versions (v1, its four backups, v5) were removed from the folder (Recycle Bin).
+
+**Reasoning.** The file is 0.9 MB, far below GitHub's 100 MB limit, so LFS would add a tool and a quota for no gain.
+Tracking only the final version keeps the history small; a new version replaces it in place (same name or a renamed
+exception).
